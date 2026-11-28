@@ -1,0 +1,119 @@
+import 'dotenv/config';
+import { z } from 'zod';
+
+const csv = (defaultValue: string) =>
+  z
+    .string()
+    .default(defaultValue)
+    .transform((value) =>
+      value
+        .split(',')
+        .map((item) => item.trim())
+        .filter((item) => item.length > 0),
+    );
+
+const bool = z
+  .enum(['true', 'false', '1', '0'])
+  .transform((value) => value === 'true' || value === '1');
+
+const envSchema = z
+  .object({
+    NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+    PORT: z.coerce.number().int().min(1).max(65_535).default(4000),
+
+    DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
+    TEST_DATABASE_URL: z.string().min(1).optional(),
+
+    SESSION_SECRET: z
+      .string()
+      .min(32, 'SESSION_SECRET must be at least 32 characters long'),
+    SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(24 * 30).default(24),
+
+    BCRYPT_ROUNDS: z.coerce.number().int().min(4).max(15).default(12),
+    CORS_ORIGINS: csv('http://localhost:3000'),
+    FRONTEND_ORIGIN: z.string().url().default('http://localhost:3000'),
+    TRUST_PROXY: z.coerce.number().int().min(0).max(10).default(0),
+    AUTH_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(10),
+    AUTH_RATE_LIMIT_WINDOW_MINUTES: z.coerce.number().int().min(1).default(15),
+
+    UPLOAD_DIR: z.string().min(1).default('uploads/profile-images'),
+    MAX_IMAGE_SIZE_MB: z.coerce.number().positive().max(20).default(2),
+
+    EMAIL_DELIVERY: z.enum(['disabled', 'console', 'smtp']).default('disabled'),
+    EMAIL_FROM: z.string().min(3).default('ERP System <no-reply@erp.local>'),
+    SMTP_HOST: z.string().optional(),
+    SMTP_PORT: z.coerce.number().int().min(1).max(65_535).default(587),
+    SMTP_SECURE: bool.default(false),
+    SMTP_USER: z.string().optional(),
+    SMTP_PASS: z.string().optional(),
+
+    EMAIL_VERIFICATION_TTL_MINUTES: z.coerce.number().int().min(1).default(60),
+    PASSWORD_RESET_TTL_MINUTES: z.coerce.number().int().min(1).default(30),
+
+    SEED_ADMIN_EMAIL: z.string().email().optional(),
+    SEED_ADMIN_PASSWORD: z.string().min(8).optional(),
+    SEED_ADMIN_NAME: z.string().min(1).default('System Administrator'),
+  })
+  .superRefine((value, ctx) => {
+    if (value.NODE_ENV === 'production' && value.SESSION_SECRET.includes('change-me')) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['SESSION_SECRET'],
+        message: 'SESSION_SECRET must be replaced in production',
+      });
+    }
+    if (value.EMAIL_DELIVERY === 'smtp' && !value.SMTP_HOST) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['SMTP_HOST'],
+        message: 'SMTP_HOST is required when EMAIL_DELIVERY=smtp',
+      });
+    }
+    if (value.NODE_ENV === 'test' && !value.TEST_DATABASE_URL) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['TEST_DATABASE_URL'],
+        message: 'TEST_DATABASE_URL is required when NODE_ENV=test',
+      });
+    }
+  });
+
+export type Env = z.infer<typeof envSchema>;
+
+function loadEnv(): Env {
+  const parsed = envSchema.safeParse(process.env);
+
+  if (!parsed.success) {
+    const details = parsed.error.issues
+      .map((issue) => `  - ${issue.path.join('.') || '(root)'}: ${issue.message}`)
+      .join('\n');
+    // Fail fast, and never print the offending values themselves.
+    console.error(`Invalid environment configuration:\n${details}`);
+    process.exit(1);
+  }
+
+  return parsed.data;
+}
+
+export const env = loadEnv();
+
+export const isProduction = env.NODE_ENV === 'production';
+export const isTest = env.NODE_ENV === 'test';
+export const isDevelopment = env.NODE_ENV === 'development';
+
+/**
+ * The application must never run migrations or seeds against a database that
+ * is not clearly the configured target. In test mode we only ever use
+ * TEST_DATABASE_URL.
+ */
+export function resolveDatabaseUrl(): string {
+  if (isTest) {
+    if (!env.TEST_DATABASE_URL) {
+      throw new Error('TEST_DATABASE_URL is required when NODE_ENV=test');
+    }
+    return env.TEST_DATABASE_URL;
+  }
+  return env.DATABASE_URL;
+}
+
+export const corsOrigins = env.CORS_ORIGINS;
