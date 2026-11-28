@@ -172,7 +172,7 @@ Sort keys: `name`, `email`, `status`, `created_at`, `updated_at`.
 
 - Role names: lowercase slug, 2–50 chars.
 - Permission keys must exist in the catalog.
-- System roles (`admin`, `manager`, `accountant`, `staff`, `customer`) cannot be deleted.
+- System roles (`admin`, `manager`, `accountant`, `staff`, `customer`) cannot be deleted, renamed or re-permissioned; only their description can change. Use a custom role for anything else.
 - Roles still assigned to customers cannot be deleted.
 
 ### Permission catalog (29 keys)

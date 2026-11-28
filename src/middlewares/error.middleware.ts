@@ -16,6 +16,7 @@ const UNIQUE_CONSTRAINT_MESSAGES: Record<string, string> = {
   employees_email_key: 'An employee with this email already exists',
   products_sku_key: 'A product with this SKU already exists',
   services_code_key: 'A service with this code already exists',
+  roles_name_key: 'A role with this name already exists',
   bills_bill_number_key: 'A bill with this number already exists',
   email_verification_tokens_hash_key: 'Verification token already used',
   password_reset_tokens_hash_key: 'Password reset token already used',

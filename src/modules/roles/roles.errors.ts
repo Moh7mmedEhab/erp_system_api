@@ -4,10 +4,13 @@ export const rolesErrors = {
   notFound: (id?: string): ApiError =>
     ApiError.notFound(id ? `Role ${id} was not found` : 'Role was not found'),
 
-  nameTaken: (name: string): ApiError => ApiError.conflict(`Role "${name}" already exists`),
-
   systemRoleProtected: (name: string): ApiError =>
     ApiError.conflict(`Role "${name}" is a system role and cannot be deleted`),
+
+  systemRoleImmutable: (name: string): ApiError =>
+    ApiError.conflict(
+      `Role "${name}" is a system role; its name and permissions cannot be changed`,
+    ),
 
   roleInUse: (name: string, customerCount: number): ApiError =>
     ApiError.conflict(

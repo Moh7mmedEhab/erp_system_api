@@ -63,6 +63,17 @@ export async function updateRole(id: string, input: UpdateRoleInput): Promise<Pu
     const existing = await roleRepository.findRoleById(client, id);
     if (!existing) throw rolesErrors.notFound(id);
 
+    // System roles are seeded and their grants are re-applied on every seed, so
+    // renaming one or editing its permissions would either be silently reverted
+    // or break name-based guards (e.g. the last-administrator check). Only the
+    // description is mutable; custom roles exist for anything else.
+    if (
+      existing.is_system &&
+      (input.name !== undefined || input.permissions !== undefined)
+    ) {
+      throw rolesErrors.systemRoleImmutable(existing.name);
+    }
+
     const assignments: Array<{ column: string; value: unknown }> = [];
     if (input.name !== undefined) assignments.push({ column: 'name', value: input.name });
     if (input.description !== undefined) {
