@@ -1,0 +1,446 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import request from 'supertest';
+import {
+  DEFAULT_PASSWORD,
+  app,
+  closeDatabase,
+  createTestCustomer,
+  loginAs,
+  uniqueEmail,
+} from '../setup/helpers.js';
+import { resetTestDatabase } from '../setup/test-database.js';
+import { pool } from '../../src/config/db.js';
+import { hashOpaqueToken } from '../../src/utils/tokens.js';
+
+beforeAll(async () => {
+  await resetTestDatabase();
+});
+
+afterAll(async () => {
+  await closeDatabase();
+});
+
+async function signup(overrides: Record<string, unknown> = {}) {
+  const email = (overrides.email as string | undefined) ?? uniqueEmail('signup');
+  const response = await request(app)
+    .post('/api/v1/auth/signup')
+    .send({ name: 'Test Customer', email, password: DEFAULT_PASSWORD, ...overrides });
+  return { response, email };
+}
+
+async function signupAndVerify(): Promise<{ email: string; password: string }> {
+  const { response, email } = await signup();
+  expect(response.status).toBe(201);
+  const token = response.body.data.dev_verification_token as string;
+  const verified = await request(app)
+    .post('/api/v1/auth/verify-email')
+    .send({ token });
+  expect(verified.status).toBe(200);
+  return { email, password: DEFAULT_PASSWORD };
+}
+
+function extractSessionId(setCookieHeader: string): string {
+  const match = /erp\.sid=([^;]+)/.exec(setCookieHeader);
+  if (!match?.[1]) throw new Error(`No session cookie in: ${setCookieHeader}`);
+  const raw = decodeURIComponent(match[1]);
+  const withoutPrefix = raw.startsWith('s:') ? raw.slice(2) : raw;
+  return withoutPrefix.split('.')[0] ?? '';
+}
+
+describe('POST /auth/signup', () => {
+  it('creates a pending account with the non-privileged "user" role', async () => {
+    const { response } = await signup({ name: 'New Person' });
+
+    expect(response.status).toBe(201);
+    expect(response.body.success).toBe(true);
+    expect(response.body.data.customer).toMatchObject({
+      name: 'New Person',
+      status: 'pending',
+      roles: ['customer'],
+      emailVerifiedAt: null,
+    });
+    expect(response.body.data.customer).not.toHaveProperty('password');
+    expect(response.body.data.customer).not.toHaveProperty('password_hash');
+    expect(response.body.data.dev_verification_token).toBeTypeOf('string');
+  });
+
+  it('normalizes the email to lowercase', async () => {
+    const email = uniqueEmail('Case').toUpperCase();
+    const { response } = await signup({ email });
+    expect(response.status).toBe(201);
+    expect(response.body.data.customer.email).toBe(email.toLowerCase());
+  });
+
+  it('rejects a duplicate email with 409', async () => {
+    const { email } = await signup();
+    const duplicate = await signup({ email });
+    expect(duplicate.response.status).toBe(409);
+    expect(duplicate.response.body.error.code).toBe('CONFLICT');
+  });
+
+  it('rejects invalid payloads with 400 and field details', async () => {
+    const response = await request(app).post('/api/v1/auth/signup').send({
+      name: 'A',
+      email: 'not-an-email',
+      password: 'weak',
+    });
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe('VALIDATION_ERROR');
+    const paths = (response.body.error.details as Array<{ path: string }>).map((d) => d.path);
+    expect(paths).toEqual(expect.arrayContaining(['name', 'email', 'password']));
+  });
+
+  it('cannot be used to self-assign a privileged role (mass assignment)', async () => {
+    const { response } = await signup({ roles: ['admin'], status: 'active' });
+    // Unknown/privileged keys are rejected outright.
+    expect(response.status).toBe(400);
+  });
+});
+
+describe('email verification', () => {
+  it('activates the account and allows login', async () => {
+    const { response, email } = await signup();
+    const token = response.body.data.dev_verification_token as string;
+
+    const verified = await request(app).post('/api/v1/auth/verify-email').send({ token });
+    expect(verified.status).toBe(200);
+    expect(verified.body.data.verified).toBe(true);
+
+    const login = await request(app)
+      .post('/api/v1/auth/login')
+      .send({ email, password: DEFAULT_PASSWORD });
+    expect(login.status).toBe(200);
+    expect(login.body.data.customer.status).toBe('active');
+  });
+
+  it('rejects a reused token', async () => {
+    const { response } = await signup();
+    const token = response.body.data.dev_verification_token as string;
+
+    await request(app).post('/api/v1/auth/verify-email').send({ token });
+    const reused = await request(app).post('/api/v1/auth/verify-email').send({ token });
+
+    expect(reused.status).toBe(400);
+    expect(reused.body.error.code).toBe('VALIDATION_ERROR');
+  });
+
+  it('rejects an expired token', async () => {
+    const { response, email } = await signup();
+    expect(response.status).toBe(201);
+
+    const { rows } = await pool.query<{ id: string }>(
+      'SELECT id FROM customers WHERE email = $1',
+      [email],
+    );
+    const customerId = rows[0]?.id;
+    expect(customerId).toBeTruthy();
+
+    const expiredToken = 'expired-token-value-for-tests-123456';
+    await pool.query(
+      `INSERT INTO email_verification_tokens (customer_id, token_hash, expires_at)
+       VALUES ($1, $2, now() - interval '1 minute')`,
+      [customerId, hashOpaqueToken(expiredToken)],
+    );
+
+    const result = await request(app)
+      .post('/api/v1/auth/verify-email')
+      .send({ token: expiredToken });
+    expect(result.status).toBe(400);
+  });
+
+  it('rejects a token that was never issued', async () => {
+    const result = await request(app)
+      .post('/api/v1/auth/verify-email')
+      .send({ token: 'this-token-was-never-issued-000000' });
+    expect(result.status).toBe(400);
+  });
+});
+
+describe('POST /auth/login', () => {
+  it('creates a persistent PostgreSQL session', async () => {
+    const user = await signupAndVerify();
+
+    const response = await request(app)
+      .post('/api/v1/auth/login')
+      .send({ email: user.email, password: user.password });
+
+    expect(response.status).toBe(200);
+    expect(response.body.data.csrf_token).toBeTypeOf('string');
+    expect(response.body.data.customer).not.toHaveProperty('password_hash');
+
+    const setCookie = response.headers['set-cookie'] as unknown as string[];
+    const sessionId = extractSessionId(setCookie[0] ?? '');
+    expect(sessionId.length).toBeGreaterThan(10);
+
+    // The raw session id must never be stored, only its hash.
+    const rawRow = await pool.query('SELECT 1 FROM sessions WHERE sid_hash = $1', [sessionId]);
+    expect(rawRow.rowCount).toBe(0);
+
+    const hashedRow = await pool.query<{ data: { customerId: string } }>(
+      'SELECT data FROM sessions WHERE sid_hash = $1',
+      [hashOpaqueToken(sessionId)],
+    );
+    expect(hashedRow.rowCount).toBe(1);
+    expect(hashedRow.rows[0]?.data.customerId).toBe(response.body.data.customer.id);
+  });
+
+  it('regenerates the session id on login (session fixation defence)', async () => {
+    const user = await signupAndVerify();
+
+    const response = await request(app)
+      .post('/api/v1/auth/login')
+      .set('Cookie', 'erp.sid=attacker-chosen-session-id')
+      .send({ email: user.email, password: user.password });
+
+    expect(response.status).toBe(200);
+    const setCookie = response.headers['set-cookie'] as unknown as string[];
+    expect(setCookie[0]).not.toContain('attacker-chosen-session-id');
+  });
+
+  it('rejects a wrong password with 401 and records the failure', async () => {
+    const user = await signupAndVerify();
+
+    const response = await request(app)
+      .post('/api/v1/auth/login')
+      .send({ email: user.email, password: 'Wr0ngPassword' });
+
+    expect(response.status).toBe(401);
+
+    const audit = await pool.query<{ success: boolean; failure_reason: string }>(
+      'SELECT success, failure_reason FROM login_audit_logs WHERE attempted_email = $1 ORDER BY created_at DESC LIMIT 1',
+      [user.email],
+    );
+    expect(audit.rows[0]).toMatchObject({ success: false, failure_reason: 'wrong_password' });
+  });
+
+  it('rejects an unverified account with 403', async () => {
+    const { email } = await signup();
+    const response = await request(app)
+      .post('/api/v1/auth/login')
+      .send({ email, password: DEFAULT_PASSWORD });
+
+    expect(response.status).toBe(403);
+    expect(response.body.error.message).toMatch(/not been verified/i);
+  });
+
+  it('rejects a disabled account with 403', async () => {
+    const user = await createTestCustomer({ status: 'disabled' });
+
+    const response = await request(app)
+      .post('/api/v1/auth/login')
+      .send({ email: user.email, password: user.password });
+
+    expect(response.status).toBe(403);
+    expect(response.body.error.message).toMatch(/disabled/i);
+  });
+
+  it('does not reveal whether an email exists', async () => {
+    const response = await request(app)
+      .post('/api/v1/auth/login')
+      .send({ email: uniqueEmail('ghost'), password: 'AnyPassword1' });
+
+    expect(response.status).toBe(401);
+    expect(response.body.error.message).toBe('Invalid email or password');
+  });
+});
+
+describe('session lifecycle', () => {
+  it('rejects protected routes without a session', async () => {
+    const response = await request(app).get('/api/v1/auth/me');
+    expect(response.status).toBe(401);
+  });
+
+  it('returns the authenticated account', async () => {
+    const user = await signupAndVerify();
+    const session = await loginAs(user.email, user.password);
+
+    const response = await session.agent.get('/api/v1/auth/me');
+    expect(response.status).toBe(200);
+    expect(response.body.data.id).toBe(session.customerId);
+    expect(response.body.data.permissions).toEqual([]);
+  });
+
+  it('destroys the session on logout', async () => {
+    const user = await signupAndVerify();
+    const session = await loginAs(user.email, user.password);
+
+    const logout = await session.agent
+      .post('/api/v1/auth/logout')
+      .set('x-csrf-token', session.csrfToken);
+    expect(logout.status).toBe(204);
+
+    const me = await session.agent.get('/api/v1/auth/me');
+    expect(me.status).toBe(401);
+
+    const sessions = await pool.query(
+      `SELECT 1 FROM sessions WHERE data->>'customerId' = $1`,
+      [session.customerId],
+    );
+    expect(sessions.rowCount).toBe(0);
+  });
+
+  it('requires a CSRF token for state-changing authenticated requests', async () => {
+    const user = await signupAndVerify();
+    const session = await loginAs(user.email, user.password);
+
+    const withoutToken = await session.agent
+      .patch('/api/v1/customers/me/profile')
+      .send({ name: 'No CSRF' });
+    expect(withoutToken.status).toBe(403);
+    expect(withoutToken.body.error.code).toBe('CSRF_FAILED');
+
+    const withToken = await session.agent
+      .patch('/api/v1/customers/me/profile')
+      .set('x-csrf-token', session.csrfToken)
+      .send({ name: 'With CSRF' });
+    expect(withToken.status).toBe(200);
+    expect(withToken.body.data.name).toBe('With CSRF');
+  });
+
+  it('rejects a session whose account has been disabled', async () => {
+    const user = await signupAndVerify();
+    const session = await loginAs(user.email, user.password);
+
+    await pool.query(`UPDATE customers SET status = 'disabled' WHERE id = $1`, [session.customerId]);
+
+    const response = await session.agent.get('/api/v1/auth/me');
+    expect(response.status).toBe(401);
+  });
+});
+
+describe('profile updates', () => {
+  it('cannot modify privileged fields', async () => {
+    const user = await signupAndVerify();
+    const session = await loginAs(user.email, user.password);
+
+    const response = await session.agent
+      .patch('/api/v1/customers/me/profile')
+      .set('x-csrf-token', session.csrfToken)
+      .send({ name: 'Hacker', status: 'active', roles: ['admin'], password_hash: 'x' });
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe('VALIDATION_ERROR');
+  });
+});
+
+describe('password reset', () => {
+  it('completes the full reset flow and revokes sessions', async () => {
+    const user = await signupAndVerify();
+    const session = await loginAs(user.email, user.password);
+
+    const forgot = await request(app)
+      .post('/api/v1/auth/forgot-password')
+      .send({ email: user.email });
+    expect(forgot.status).toBe(200);
+    const token = forgot.body.data.dev_reset_token as string;
+    expect(token).toBeTypeOf('string');
+
+    const verify = await request(app)
+      .post('/api/v1/auth/forgot-password/verify')
+      .send({ token });
+    expect(verify.status).toBe(200);
+    expect(verify.body.data.valid).toBe(true);
+    expect(verify.body.data.email).toContain('*');
+
+    const newPassword = 'N3wPasswordValue';
+    const reset = await request(app)
+      .post('/api/v1/auth/reset-password')
+      .send({ token, password: newPassword });
+    expect(reset.status).toBe(200);
+
+    // Existing session is revoked.
+    const me = await session.agent.get('/api/v1/auth/me');
+    expect(me.status).toBe(401);
+
+    // Old password no longer works, the new one does.
+    const oldLogin = await request(app)
+      .post('/api/v1/auth/login')
+      .send({ email: user.email, password: user.password });
+    expect(oldLogin.status).toBe(401);
+
+    const newLogin = await request(app)
+      .post('/api/v1/auth/login')
+      .send({ email: user.email, password: newPassword });
+    expect(newLogin.status).toBe(200);
+
+    // Token is single-use.
+    const reuse = await request(app)
+      .post('/api/v1/auth/reset-password')
+      .send({ token, password: 'AnotherPassword1' });
+    expect(reuse.status).toBe(400);
+  });
+
+  it('returns the same response for unknown emails (no enumeration)', async () => {
+    const response = await request(app)
+      .post('/api/v1/auth/forgot-password')
+      .send({ email: uniqueEmail('unknown') });
+
+    expect(response.status).toBe(200);
+    expect(response.body.data.dev_reset_token).toBeUndefined();
+    expect(response.body.data.message).toMatch(/if an account/i);
+  });
+
+  it('invalidates previously issued reset tokens', async () => {
+    const user = await signupAndVerify();
+
+    const first = await request(app)
+      .post('/api/v1/auth/forgot-password')
+      .send({ email: user.email });
+    const firstToken = first.body.data.dev_reset_token as string;
+
+    const second = await request(app)
+      .post('/api/v1/auth/forgot-password')
+      .send({ email: user.email });
+    const secondToken = second.body.data.dev_reset_token as string;
+
+    const firstVerify = await request(app)
+      .post('/api/v1/auth/forgot-password/verify')
+      .send({ token: firstToken });
+    expect(firstVerify.status).toBe(400);
+
+    const secondVerify = await request(app)
+      .post('/api/v1/auth/forgot-password/verify')
+      .send({ token: secondToken });
+    expect(secondVerify.status).toBe(200);
+  });
+});
+
+describe('password change', () => {
+  it('requires the current password and revokes all sessions', async () => {
+    const user = await signupAndVerify();
+    const session = await loginAs(user.email, user.password);
+
+    const wrong = await session.agent
+      .post('/api/v1/auth/change-password')
+      .set('x-csrf-token', session.csrfToken)
+      .send({ current_password: 'Wr0ngPassword1', new_password: 'N3wPasswordValue' });
+    expect(wrong.status).toBe(400);
+
+    const changed = await session.agent
+      .post('/api/v1/auth/change-password')
+      .set('x-csrf-token', session.csrfToken)
+      .send({ current_password: user.password, new_password: 'N3wPasswordValue' });
+    expect(changed.status).toBe(200);
+
+    const me = await session.agent.get('/api/v1/auth/me');
+    expect(me.status).toBe(401);
+
+    const newLogin = await request(app)
+      .post('/api/v1/auth/login')
+      .send({ email: user.email, password: 'N3wPasswordValue' });
+    expect(newLogin.status).toBe(200);
+  });
+
+  it('rejects reusing the same password', async () => {
+    const user = await signupAndVerify();
+    const session = await loginAs(user.email, user.password);
+
+    const response = await session.agent
+      .post('/api/v1/auth/change-password')
+      .set('x-csrf-token', session.csrfToken)
+      .send({ current_password: user.password, new_password: user.password });
+
+    expect(response.status).toBe(400);
+  });
+});
