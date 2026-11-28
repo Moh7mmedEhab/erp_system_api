@@ -1,0 +1,155 @@
+# ERP System API
+
+A production-minded ERP REST API built with **Node.js 20+, TypeScript (strict), Express 5, Zod 4 and PostgreSQL** — no ORM, no floating-point money, and PostgreSQL-backed sessions.
+
+It covers authentication, role-based access control, customer accounts, employees, financial notes, products, services and multi-line bills.
+
+---
+
+## Stack
+
+| Concern | Choice |
+| --- | --- |
+| Runtime | Node.js ≥ 20.11, native ES modules |
+| Language | TypeScript (strict, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`) |
+| HTTP | Express 5 |
+| Validation | Zod 4 (strict object schemas) |
+| Database | PostgreSQL 14+, `pg` with parameterized SQL only |
+| Money | `decimal.js` + PostgreSQL `NUMERIC`; amounts are strings end to end |
+| Auth | Server-side sessions in PostgreSQL + bcrypt |
+| CSRF | Synchronizer token (`x-csrf-token`) |
+| Tests | Vitest + Supertest against a real isolated test database |
+
+## Features
+
+- Email/password signup with email verification and password reset.
+- Session authentication with hashed session ids, session regeneration on login and server-side revocation.
+- CSRF protection on every state-changing authenticated request.
+- Per-IP rate limiting on authentication endpoints.
+- RBAC with a centralized permission catalog (`PERMISSION_KEYS` mirrors `database/seeds/001_rbac.sql`).
+- Login audit log (success/failure reasons, IP, user agent) with self-scoped history.
+- Soft-deleted financial notes that remain in the database for audit.
+- Multi-line bills with server-calculated totals, product snapshots and explicit status transitions.
+- Services catalog split into `maintenance` and `other` services.
+
+> Statistics, analytics and reporting are intentionally **not implemented**. See `PROJECT_PROGRESS.md`.
+
+---
+
+## Getting started
+
+### 1. Requirements
+
+- Node.js ≥ 20.11
+- PostgreSQL ≥ 14 running locally
+
+### 2. Install
+
+```bash
+npm install
+```
+
+### 3. Configure
+
+```bash
+cp .env.example .env
+```
+
+Set at minimum:
+
+```dotenv
+DATABASE_URL=postgresql://USER:PASSWORD@localhost:5432/erp_system
+TEST_DATABASE_URL=postgresql://USER:PASSWORD@localhost:5432/erp_system_test
+SESSION_SECRET=<at least 32 random characters>
+SEED_ADMIN_EMAIL=admin@erp.local
+SEED_ADMIN_PASSWORD=<a strong password>
+```
+
+Create both databases:
+
+```bash
+createdb -U postgres erp_system
+createdb -U postgres erp_system_test
+```
+
+### 4. Migrate and seed
+
+```bash
+npm run db:migrate   # applies database/migrations/*.sql
+npm run db:seed      # permission catalog, base roles, bootstrap admin
+```
+
+### 5. Run
+
+```bash
+npm run dev          # tsx watch
+# or
+npm run build && npm start
+```
+
+Health check: `GET http://localhost:4000/health`
+
+---
+
+## Scripts
+
+| Script | Purpose |
+| --- | --- |
+| `npm run dev` | Watch-mode development server |
+| `npm run build` | Compile to `dist/` (`tsconfig.build.json`) |
+| `npm start` | Run the compiled server |
+| `npm run typecheck` | Type-check `src`, `tests` and `database` |
+| `npm run db:migrate` | Apply pending migrations |
+| `npm run db:seed` | Run SQL seeds + bootstrap admin |
+| `npm run db:reset` | Drop and recreate the schema (test databases only unless `ALLOW_DB_RESET=true`) |
+| `npm test` | Full Vitest suite |
+| `npm run test:unit` | Unit tests only |
+| `npm run test:integration` | Integration tests only |
+
+---
+
+## Testing
+
+Integration tests run against a **real PostgreSQL database** rebuilt from the migrations and seeds.
+
+- `TEST_DATABASE_URL` is required and its database name **must contain `test`**; otherwise the suite refuses to reset it.
+- The test setup sets `NODE_ENV=test`, low bcrypt rounds, a high auth rate-limit and `EMAIL_DELIVERY=disabled` before any application module loads.
+- The suite runs serially (`fileParallelism: false`) because each file resets the shared schema.
+
+```bash
+npm test
+```
+
+---
+
+## API
+
+Base path: `/api/v1`. Full reference: [`API_ENDPOINTS.md`](./API_ENDPOINTS.md).
+
+Success envelope:
+
+```json
+{ "success": true, "data": { }, "meta": { } }
+```
+
+Error envelope:
+
+```json
+{ "success": false, "error": { "code": "VALIDATION_ERROR", "message": "...", "details": [] } }
+```
+
+Authenticated mutations require the CSRF token returned by `POST /auth/login` (or `GET /auth/csrf`) in the `x-csrf-token` header.
+
+---
+
+## Project documentation
+
+| File | Contents |
+| --- | --- |
+| [`API_ENDPOINTS.md`](./API_ENDPOINTS.md) | Endpoint reference, permissions, payloads |
+| `PROJECT_MAP.md` | Directory layout and request lifecycle |
+| `DATABASE_SCHEMA.md` | Tables, constraints and relationships |
+| `PROJECT_PROGRESS.md` | Delivered scope and explicitly undone work |
+| `AGENTS.md` | Working notes for AI agents |
+
+> `.gitignore` tracks only `README.md` and `API_ENDPOINTS.md`; the other Markdown files are local working documents.
