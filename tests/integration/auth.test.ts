@@ -11,6 +11,7 @@ import {
 import { resetTestDatabase } from '../setup/test-database.js';
 import { pool } from '../../src/config/db.js';
 import { hashOpaqueToken } from '../../src/utils/tokens.js';
+import { removeStoredImage } from '../../src/middlewares/upload.middleware.js';
 
 beforeAll(async () => {
   await resetTestDatabase();
@@ -261,6 +262,32 @@ describe('session lifecycle', () => {
     expect(response.body.data.permissions).toEqual([]);
   });
 
+  it('exposes the session CSRF token for clients that lost it', async () => {
+    const user = await signupAndVerify();
+    const session = await loginAs(user.email, user.password);
+
+    const first = await session.agent.get('/api/v1/auth/csrf');
+    expect(first.status).toBe(200);
+    expect(first.body.data.csrf_token).toBeTypeOf('string');
+    expect(first.body.data.csrf_token).toBe(session.csrfToken);
+
+    // Reading the token is idempotent and does not rotate it mid-session.
+    const second = await session.agent.get('/api/v1/auth/csrf');
+    expect(second.body.data.csrf_token).toBe(first.body.data.csrf_token);
+
+    // The returned token is accepted on a state-changing request.
+    const update = await session.agent
+      .patch('/api/v1/customers/me/profile')
+      .set('x-csrf-token', second.body.data.csrf_token as string)
+      .send({ name: 'CSRF Reader' });
+    expect(update.status).toBe(200);
+  });
+
+  it('rejects unauthenticated CSRF token requests', async () => {
+    const response = await request(app).get('/api/v1/auth/csrf');
+    expect(response.status).toBe(401);
+  });
+
   it('destroys the session on logout', async () => {
     const user = await signupAndVerify();
     const session = await loginAs(user.email, user.password);
@@ -321,6 +348,80 @@ describe('profile updates', () => {
 
     expect(response.status).toBe(400);
     expect(response.body.error.code).toBe('VALIDATION_ERROR');
+  });
+});
+
+describe('profile image upload', () => {
+  // Only the 8-byte PNG signature is inspected, so a padded header is enough.
+  const pngSignature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const validPng = Buffer.concat([pngSignature, Buffer.alloc(64, 0)]);
+
+  it('stores a valid PNG and returns its public path', async () => {
+    const user = await signupAndVerify();
+    const session = await loginAs(user.email, user.password);
+
+    const response = await session.agent
+      .patch('/api/v1/customers/me/profile')
+      .set('x-csrf-token', session.csrfToken)
+      .attach('profile_image', validPng, { filename: 'avatar.png', contentType: 'image/png' });
+
+    expect(response.status).toBe(200);
+    const profileImage = response.body.data.profileImage as string;
+    expect(profileImage).toMatch(/^\/uploads\/test-profile-images\/[0-9a-f-]+\.png$/);
+
+    const me = await session.agent.get('/api/v1/customers/me');
+    expect(me.body.data.profileImage).toBe(profileImage);
+
+    removeStoredImage(profileImage);
+  });
+
+  it('rejects a file whose bytes are not the declared image type', async () => {
+    const user = await signupAndVerify();
+    const session = await loginAs(user.email, user.password);
+
+    const response = await session.agent
+      .patch('/api/v1/customers/me/profile')
+      .set('x-csrf-token', session.csrfToken)
+      .attach('profile_image', Buffer.from('this is definitely not a png'), {
+        filename: 'fake.png',
+        contentType: 'image/png',
+      });
+
+    expect(response.status).toBe(415);
+    expect(response.body.error.code).toBe('UNSUPPORTED_MEDIA_TYPE');
+    expect(response.body.error.message).toMatch(/not a valid image/i);
+
+    const me = await session.agent.get('/api/v1/customers/me');
+    expect(me.body.data.profileImage).toBeNull();
+  });
+
+  it('rejects a disallowed MIME type', async () => {
+    const user = await signupAndVerify();
+    const session = await loginAs(user.email, user.password);
+
+    const response = await session.agent
+      .patch('/api/v1/customers/me/profile')
+      .set('x-csrf-token', session.csrfToken)
+      .attach('profile_image', Buffer.from('plain text'), {
+        filename: 'notes.txt',
+        contentType: 'text/plain',
+      });
+
+    expect(response.status).toBe(415);
+    expect(response.body.error.message).toMatch(/only jpeg, png or webp/i);
+  });
+
+  it('rejects an empty profile update', async () => {
+    const user = await signupAndVerify();
+    const session = await loginAs(user.email, user.password);
+
+    const response = await session.agent
+      .patch('/api/v1/customers/me/profile')
+      .set('x-csrf-token', session.csrfToken)
+      .send({});
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.message).toMatch(/profile_image/i);
   });
 });
 

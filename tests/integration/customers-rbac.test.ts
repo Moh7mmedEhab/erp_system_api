@@ -39,7 +39,7 @@ async function adminCreateCustomer(
   return { id: response.body.data.id as string, email, password };
 }
 
-describe('user administration authorization', () => {
+describe('customer administration authorization', () => {
   it('rejects a staff user listing accounts with 403', async () => {
     const staff = await createStaffSession();
     const response = await staff.agent.get('/api/v1/customers');
@@ -121,6 +121,64 @@ describe('user administration authorization', () => {
 
     expect(demote.status).toBe(409);
     expect(demote.body.error.message).toMatch(/without an administrator/i);
+  });
+});
+
+describe('customer lookup', () => {
+  it('returns the caller profile from the self-service endpoint', async () => {
+    const user = await createTestCustomer({ name: 'Self Service', role: 'staff' });
+    const session = await loginAs(user.email, user.password);
+
+    const response = await session.agent.get('/api/v1/customers/me');
+
+    expect(response.status).toBe(200);
+    expect(response.body.data).toMatchObject({
+      id: user.id,
+      name: 'Self Service',
+      email: user.email,
+      status: 'active',
+      roles: ['staff'],
+    });
+    expect(JSON.stringify(response.body)).not.toContain('password_hash');
+  });
+
+  it('lets an admin fetch a single customer without secrets', async () => {
+    const admin = await createAdminSession();
+    const created = await adminCreateCustomer(admin, {
+      name: 'Lookup Target',
+      roles: ['customer'],
+    });
+
+    const response = await admin.agent.get(`/api/v1/customers/${created.id}`);
+
+    expect(response.status).toBe(200);
+    expect(response.body.data).toMatchObject({
+      id: created.id,
+      email: created.email,
+      roles: ['customer'],
+    });
+    expect(JSON.stringify(response.body)).not.toContain('password_hash');
+    expect(JSON.stringify(response.body)).not.toContain('$2b$');
+  });
+
+  it('returns 404 for an unknown customer', async () => {
+    const admin = await createAdminSession();
+
+    const response = await admin.agent.get(
+      '/api/v1/customers/00000000-0000-4000-8000-000000000000',
+    );
+
+    expect(response.status).toBe(404);
+    expect(response.body.error.code).toBe('NOT_FOUND');
+  });
+
+  it('rejects a malformed customer id with 400', async () => {
+    const admin = await createAdminSession();
+
+    const response = await admin.agent.get('/api/v1/customers/not-a-uuid');
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe('VALIDATION_ERROR');
   });
 });
 
