@@ -145,7 +145,7 @@ Account administration. Self-service routes are always available to the authenti
 
 - `password` is required on create and never accepted on update.
 - `status`: `pending` \| `active` \| `disabled`. Disabling or deleting revokes all sessions.
-- `roles`: role names, 1–10 entries, must exist.
+- `roles`: role names, 1–10 entries, must exist. Assigning roles requires `roles:assign` (or the `admin` role), and an actor can never grant a role with permissions they do not hold themselves.
 - A customer cannot change their own roles/status or delete themselves.
 - The last remaining `admin` cannot be demoted or deleted.
 - `PATCH /customers/me/profile` accepts JSON `{ "name": "..." }` or `multipart/form-data` with a `profile_image` file (JPEG/PNG/WebP, max `MAX_IMAGE_SIZE_MB`).
@@ -175,9 +175,11 @@ Sort keys: `name`, `email`, `status`, `created_at`, `updated_at`.
 - System roles (`admin`, `manager`, `accountant`, `staff`, `customer`) cannot be deleted, renamed or re-permissioned; only their description can change. Use a custom role for anything else.
 - Roles still assigned to customers cannot be deleted.
 
-### Permission catalog (29 keys)
+### Permission catalog (30 keys)
 
-`customers:{read,create,update,delete}`, `roles:{read,create,update,delete}`, `employees:{read,create,update,delete}`, `notes:{read,create,update,delete}`, `products:{read,create,update,delete}`, `services:{read,create,update,delete}`, `bills:{read,create,update,delete}`, `audit:read`.
+`customers:{read,create,update,delete}`, `roles:{read,create,update,delete,assign}`, `employees:{read,create,update,delete}`, `notes:{read,create,update,delete}`, `products:{read,create,update,delete}`, `services:{read,create,update,delete}`, `bills:{read,create,update,delete}`, `audit:read`.
+
+`roles:assign` is required to change a customer's role list; the `admin` role implies it.
 
 | Role | Scope |
 | --- | --- |
