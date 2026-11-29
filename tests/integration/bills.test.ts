@@ -8,6 +8,7 @@ import {
   type TestSession,
 } from '../setup/helpers.js';
 import { resetTestDatabase } from '../setup/test-database.js';
+import { pool } from '../../src/config/db.js';
 
 beforeAll(async () => {
   await resetTestDatabase();
@@ -137,6 +138,31 @@ describe('bill creation and totals', () => {
       unitPrice: product.unitPrice,
       lineTotal: '501.50',
     });
+  });
+
+  it('nullifies the product_id on bill items when the product is deleted', async () => {
+    const admin = await createAdminSession();
+    const product = await createProduct(admin);
+    const bill = await createBill(admin, {
+      ...billPayload(),
+      items: [{ product_id: product.id, quantity: '1' }],
+    });
+
+    // Delete the product
+    const deleted = await admin.agent
+      .delete(`/api/v1/products/${product.id}`)
+      .set('x-csrf-token', admin.csrfToken);
+    expect(deleted.status).toBe(204);
+
+    // The bill item still exists with its snapshot but product_id is now NULL
+    const row = await pool.query<{ product_id: string | null; product_name: string; unit_price: string }>(
+      'SELECT product_id, product_name, unit_price FROM bill_items WHERE bill_id = $1',
+      [bill.id],
+    );
+    expect(row.rowCount).toBe(1);
+    expect(row.rows[0]?.product_id).toBeNull();
+    expect(row.rows[0]?.product_name).toBe(product.name);
+    expect(row.rows[0]?.unit_price).toBe(product.unitPrice);
   });
 
   it('increments bill numbers sequentially', async () => {
@@ -287,6 +313,68 @@ describe('bill lifecycle', () => {
       .send({ status: 'cancelled' });
     expect(cancelled.status).toBe(409);
     expect(cancelled.body.error.message).toMatch(/cannot change bill status/i);
+  });
+
+  it('allows draft → cancelled transition', async () => {
+    const admin = await createAdminSession();
+    const bill = await createBill(admin, {
+      ...billPayload(),
+      items: [{ product_name: 'Cancelled draft', quantity: '1', unit_price: '50.00' }],
+    });
+    const id = bill.id as string;
+
+    const cancelled = await admin.agent
+      .patch(`/api/v1/bills/${id}/status`)
+      .set('x-csrf-token', admin.csrfToken)
+      .send({ status: 'cancelled' });
+    expect(cancelled.status).toBe(200);
+    expect(cancelled.body.data.status).toBe('cancelled');
+
+    // Cancelled is terminal — no further transitions
+    const issued = await admin.agent
+      .patch(`/api/v1/bills/${id}/status`)
+      .set('x-csrf-token', admin.csrfToken)
+      .send({ status: 'issued' });
+    expect(issued.status).toBe(409);
+  });
+
+  it('allows issued → cancelled transition', async () => {
+    const admin = await createAdminSession();
+    const bill = await createBill(admin, {
+      ...billPayload(),
+      items: [{ product_name: 'Voided bill', quantity: '1', unit_price: '75.00' }],
+    });
+    const id = bill.id as string;
+
+    await admin.agent
+      .patch(`/api/v1/bills/${id}/status`)
+      .set('x-csrf-token', admin.csrfToken)
+      .send({ status: 'issued' });
+
+    const cancelled = await admin.agent
+      .patch(`/api/v1/bills/${id}/status`)
+      .set('x-csrf-token', admin.csrfToken)
+      .send({ status: 'cancelled' });
+    expect(cancelled.status).toBe(200);
+    expect(cancelled.body.data.status).toBe('cancelled');
+  });
+
+  it('is a no-op when transitioning to the same status', async () => {
+    const admin = await createAdminSession();
+    const bill = await createBill(admin, {
+      ...billPayload(),
+      items: [{ product_name: 'Same status', quantity: '1', unit_price: '60.00' }],
+    });
+    const id = bill.id as string;
+
+    // draft → draft should return the bill unchanged
+    const noop = await admin.agent
+      .patch(`/api/v1/bills/${id}/status`)
+      .set('x-csrf-token', admin.csrfToken)
+      .send({ status: 'draft' });
+    expect(noop.status).toBe(200);
+    expect(noop.body.data.status).toBe('draft');
+    expect(noop.body.data.items).toBeDefined();
   });
 
   it('freezes issued bills against edits and deletes', async () => {

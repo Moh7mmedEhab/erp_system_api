@@ -66,4 +66,22 @@ describe('money arithmetic', () => {
     });
     expect(totals.totalAmount.isNegative()).toBe(true);
   });
+
+  it('computes zero totals for an empty items list', () => {
+    const totals = calculateBillTotals({
+      items: [],
+      taxRate: '14',
+      discountAmount: '0',
+    });
+    expect(toMoneyString(totals.subtotal)).toBe('0.00');
+    expect(toMoneyString(totals.taxAmount)).toBe('0.00');
+    expect(toMoneyString(totals.totalAmount)).toBe('0.00');
+  });
+
+  it('handles fractional-cent line totals by rounding each line independently', () => {
+    // 3 × 1.33 = 3.99 (not 3.9900000000000002)
+    expect(toMoneyString(multiplyMoney('3', '1.33'))).toBe('3.99');
+    // 7 × 0.07 = 0.49
+    expect(toMoneyString(multiplyMoney('7', '0.07'))).toBe('0.49');
+  });
 });

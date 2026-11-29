@@ -69,7 +69,6 @@ async function createEmployee(session: TestSession): Promise<string> {
 describe('financial notes', () => {
   it('creates a note owned by the authenticated user', async () => {
     const admin = await createAdminSession();
-    const { payload } = await createNote(admin);
 
     const response = await admin.agent
       .post('/api/v1/notes')
@@ -86,7 +85,15 @@ describe('financial notes', () => {
       createdBy: admin.customerId,
     });
     expect(response.body.data.employeeId).toBeNull();
-    expect(payload.amount).toBe('1500.00');
+    expect(response.body.data.id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(response.body.data.transactionDate).toBeTypeOf('string');
+    expect(response.body.data.createdAt).toBeTypeOf('string');
+
+    // Verify the created note is actually persisted and retrievable
+    const fetched = await admin.agent.get(`/api/v1/notes/${response.body.data.id}`);
+    expect(fetched.status).toBe(200);
+    expect(fetched.body.data.amount).toBe('1500.00');
+    expect(fetched.body.data.createdBy).toBe(admin.customerId);
   });
 
   it('links a note to an employee', async () => {
@@ -175,6 +182,26 @@ describe('financial notes', () => {
       .delete(`/api/v1/notes/${id}`)
       .set('x-csrf-token', admin.csrfToken);
     expect(again.status).toBe(404);
+  });
+
+  it('returns 404 for an unknown note', async () => {
+    const admin = await createAdminSession();
+
+    const response = await admin.agent.get(
+      '/api/v1/notes/00000000-0000-4000-8000-000000000000',
+    );
+    expect(response.status).toBe(404);
+    expect(response.body.error.code).toBe('NOT_FOUND');
+  });
+
+  it('returns 404 when updating a non-existent note', async () => {
+    const admin = await createAdminSession();
+
+    const response = await admin.agent
+      .patch('/api/v1/notes/00000000-0000-4000-8000-000000000000')
+      .set('x-csrf-token', admin.csrfToken)
+      .send({ amount: '100.00' });
+    expect(response.status).toBe(404);
   });
 
   it('filters by type, category, employee and date range', async () => {
