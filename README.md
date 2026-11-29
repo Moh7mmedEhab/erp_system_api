@@ -135,8 +135,12 @@ Vercel before deploying:
 - `DATABASE_URL` for a PostgreSQL service reachable from Vercel.
 - `SESSION_SECRET` with at least 32 random characters.
 - `CORS_ORIGINS` as a comma-separated list of the deployed frontend origins.
+- `TRUST_PROXY` as a numeric trusted proxy hop count; it defaults to `1` on Vercel.
 - `EMAIL_DELIVERY=smtp`, `SMTP_HOST`, and any required SMTP credentials.
 - `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` for a new database bootstrap.
+
+Authentication rate-limit counters are stored in PostgreSQL and shared between
+Vercel instances. The API currently applies rate limits to authentication routes.
 
 Vercel uploads are written under `/tmp`, which is writable but temporary and
 local to a function instance. Profile images therefore do not persist reliably

@@ -50,3 +50,27 @@ describe('production bootstrap administrator', () => {
         expect(result.success).toBe(true);
     });
 });
+
+describe('trusted proxy configuration', () => {
+    it('defaults to one trusted hop on Vercel and zero elsewhere', () => {
+        const wasSet = Object.hasOwn(process.env, 'VERCEL');
+        const previous = process.env.VERCEL;
+        const base = {
+            NODE_ENV: 'development',
+            DATABASE_URL: 'postgresql://user:password@localhost:5432/erp_system',
+            SESSION_SECRET: 'a-session-secret-that-is-long-enough-for-tests',
+        };
+        try {
+            process.env.VERCEL = '1';
+            expect(envSchema.parse(base).TRUST_PROXY).toBe(1);
+            delete process.env.VERCEL;
+            expect(envSchema.parse(base).TRUST_PROXY).toBe(0);
+        }
+        finally {
+            if (wasSet)
+                process.env.VERCEL = previous;
+            else
+                delete process.env.VERCEL;
+        }
+    });
+});

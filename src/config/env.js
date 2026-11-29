@@ -61,7 +61,7 @@ export const envSchema = z
     BCRYPT_ROUNDS: z.coerce.number().int().min(4).max(15).default(12),
     CORS_ORIGINS: csv('http://localhost:3000'),
     FRONTEND_ORIGIN: z.string().url().default('http://localhost:3000'),
-    TRUST_PROXY: z.coerce.number().int().min(0).max(10).default(0),
+    TRUST_PROXY: z.coerce.number().int().min(0).max(10).default(() => process.env.VERCEL === '1' ? 1 : 0),
     AUTH_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(10),
     AUTH_RATE_LIMIT_WINDOW_MINUTES: z.coerce.number().int().min(1).default(15),
     UPLOAD_DIR: z.string().min(1).default('uploads/profile-images'),
