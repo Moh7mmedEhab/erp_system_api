@@ -31,7 +31,7 @@ app.use(cors({
             callback(null, true);
             return;
         }
-        callback(new Error('Origin is not allowed by CORS'));
+        callback(null, false);
     },
     credentials: true,
     methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],

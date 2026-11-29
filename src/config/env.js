@@ -59,7 +59,7 @@ export const envSchema = z
         .min(32, 'SESSION_SECRET must be at least 32 characters long'),
     SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(24 * 30).default(24),
     BCRYPT_ROUNDS: z.coerce.number().int().min(4).max(15).default(12),
-    CORS_ORIGINS: csv('http://localhost:3000'),
+    CORS_ORIGINS: csv(''),
     FRONTEND_ORIGIN: z.string().url().default('http://localhost:3000'),
     TRUST_PROXY: z.coerce.number().int().min(0).max(10).default(() => process.env.VERCEL === '1' ? 1 : 0),
     AUTH_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(10),
@@ -92,6 +92,13 @@ export const envSchema = z
             code: 'custom',
             path: ['EMAIL_DELIVERY'],
             message: 'EMAIL_DELIVERY must be "smtp" in production',
+        });
+    }
+    if (value.NODE_ENV === 'production' && value.CORS_ORIGINS.length === 0) {
+        ctx.addIssue({
+            code: 'custom',
+            path: ['CORS_ORIGINS'],
+            message: 'CORS_ORIGINS must contain the production frontend and deployment origins',
         });
     }
     if (value.NODE_ENV === 'production') {
@@ -144,4 +151,6 @@ export function resolveDatabaseUrl() {
     }
     return env.DATABASE_URL;
 }
-export const corsOrigins = env.CORS_ORIGINS;
+export const corsOrigins = env.CORS_ORIGINS.length > 0
+    ? env.CORS_ORIGINS
+    : isDevelopment ? ['http://localhost:3000'] : [];

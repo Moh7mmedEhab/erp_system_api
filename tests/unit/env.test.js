@@ -6,6 +6,7 @@ const productionBase = {
     SESSION_SECRET: 'a-production-session-secret-that-is-long-enough',
     EMAIL_DELIVERY: 'smtp',
     SMTP_HOST: 'smtp.example.com',
+    CORS_ORIGINS: 'https://erp.example.com,https://erp.vercel.app',
 };
 describe('production email delivery', () => {
     it.each(['disabled', 'console'])('rejects EMAIL_DELIVERY=%s in production', (mode) => {
@@ -17,6 +18,20 @@ describe('production email delivery', () => {
     });
     it('accepts SMTP delivery with a configured host', () => {
         expect(envSchema.safeParse(productionBase).success).toBe(true);
+    });
+});
+describe('production CORS configuration', () => {
+    it('requires explicit origins outside development', () => {
+        const withoutOrigins = { ...productionBase };
+        delete withoutOrigins.CORS_ORIGINS;
+        expect(envSchema.safeParse(withoutOrigins).success).toBe(false);
+    });
+    it('parses comma-separated origins without widening exact matches', () => {
+        const parsed = envSchema.parse({
+            ...productionBase,
+            CORS_ORIGINS: 'https://erp.example.com, https://erp.vercel.app',
+        });
+        expect(parsed.CORS_ORIGINS).toEqual(['https://erp.example.com', 'https://erp.vercel.app']);
     });
 });
 describe('production bootstrap administrator', () => {
