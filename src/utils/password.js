@@ -2,24 +2,34 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import bcrypt from 'bcrypt';
 import { env } from '../config/env.js';
 export const BCRYPT_MAX_BYTES = 72;
+const PASSWORD_HASH_PREFIX = 'sha256-v1$';
+const PASSWORD_HASH_DOMAIN = 'erp-system-api-password-v1\0';
 /**
- * bcrypt silently truncates passwords longer than 72 bytes, so callers must
- * reject them during validation. This function is the single source of truth.
+ * bcrypt silently truncates passwords longer than 72 bytes. New hashes pre-hash
+ * inputs; this limit applies only when verifying legacy raw bcrypt hashes.
  */
 export function passwordExceedsBcryptLimit(password) {
     return Buffer.byteLength(password, 'utf8') > BCRYPT_MAX_BYTES;
 }
 export async function hashPassword(password) {
-    if (passwordExceedsBcryptLimit(password)) {
-        throw new Error('Password exceeds the bcrypt 72-byte limit');
-    }
-    return bcrypt.hash(password, env.BCRYPT_ROUNDS);
+    const bcryptInput = createHash('sha256')
+        .update(PASSWORD_HASH_DOMAIN, 'utf8')
+        .update(password, 'utf8')
+        .digest('hex');
+    return `${PASSWORD_HASH_PREFIX}${await bcrypt.hash(bcryptInput, env.BCRYPT_ROUNDS)}`;
 }
 export async function verifyPassword(password, hash) {
-    if (passwordExceedsBcryptLimit(password)) {
-        return false;
-    }
     try {
+        if (hash.startsWith(PASSWORD_HASH_PREFIX)) {
+            const bcryptInput = createHash('sha256')
+                .update(PASSWORD_HASH_DOMAIN, 'utf8')
+                .update(password, 'utf8')
+                .digest('hex');
+            return await bcrypt.compare(bcryptInput, hash.slice(PASSWORD_HASH_PREFIX.length));
+        }
+        if (passwordExceedsBcryptLimit(password)) {
+            return false;
+        }
         return await bcrypt.compare(password, hash);
     }
     catch {

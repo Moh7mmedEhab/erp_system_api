@@ -1,14 +1,27 @@
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
-import { app, closeDatabase } from '../setup/helpers.js';
+import { app, closeDatabase, createAdminSession } from '../setup/helpers.js';
+import { resetTestDatabase } from '../setup/test-database.js';
+beforeAll(async () => {
+    await resetTestDatabase();
+});
 afterAll(async () => {
     await closeDatabase();
 });
 describe('health check', () => {
-    it('reports liveness and database connectivity', async () => {
+    it('returns only public liveness status', async () => {
         const response = await request(app).get('/health');
         expect(response.status).toBe(200);
-        expect(response.body).toEqual({
+        expect(response.body).toEqual({ status: 'ok' });
+    });
+    it('keeps database diagnostics behind authentication', async () => {
+        const publicRequest = await request(app).get('/health/details');
+        expect(publicRequest.status).toBe(401);
+
+        const admin = await createAdminSession();
+        const details = await admin.agent.get('/health/details');
+        expect(details.status).toBe(200);
+        expect(details.body).toEqual({
             success: true,
             data: { status: 'ok', database: 'up' },
         });

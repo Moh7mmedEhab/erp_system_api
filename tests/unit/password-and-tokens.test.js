@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import bcrypt from 'bcrypt';
 import { BCRYPT_MAX_BYTES, hashPassword, passwordExceedsBcryptLimit, safeCompare, verifyPassword, } from '../../src/utils/password.js';
 import { generateOpaqueToken, hashOpaqueToken } from '../../src/utils/tokens.js';
 import { maskEmail } from '../../src/modules/auth/auth.service.js';
@@ -6,18 +7,29 @@ describe('password hashing', () => {
     it('hashes and verifies a password', async () => {
         const hash = await hashPassword('Str0ngPassword');
         expect(hash).not.toContain('Str0ngPassword');
-        expect(hash.startsWith('$2')).toBe(true);
+        expect(hash.startsWith('sha256-v1$')).toBe(true);
         await expect(verifyPassword('Str0ngPassword', hash)).resolves.toBe(true);
     });
     it('rejects an incorrect password', async () => {
         const hash = await hashPassword('Str0ngPassword');
         await expect(verifyPassword('WrongPassword1', hash)).resolves.toBe(false);
     });
-    it('rejects passwords above the bcrypt 72-byte limit', async () => {
-        const tooLong = 'a'.repeat(BCRYPT_MAX_BYTES + 1);
+    it('pre-hashes long passwords while keeping legacy bcrypt hashes valid', async () => {
+        const tooLong = `A1${'a'.repeat(126)}`;
         expect(passwordExceedsBcryptLimit(tooLong)).toBe(true);
-        await expect(hashPassword(tooLong)).rejects.toThrow(/72-byte/);
-        await expect(verifyPassword(tooLong, '$2b$04$invalid')).resolves.toBe(false);
+        const hash = await hashPassword(tooLong);
+        expect(hash.startsWith('sha256-v1$')).toBe(true);
+        await expect(verifyPassword(tooLong, hash)).resolves.toBe(true);
+        await expect(verifyPassword(`${tooLong}x`, hash)).resolves.toBe(false);
+
+        const legacyHash = await bcrypt.hash('LegacyPassword1', 4);
+        await expect(verifyPassword('LegacyPassword1', legacyHash)).resolves.toBe(true);
+        await expect(verifyPassword('WrongLegacyPassword1', legacyHash)).resolves.toBe(false);
+
+        const unicodePassword = `Aa1${'é'.repeat(63)}`;
+        const unicodeHash = await hashPassword(unicodePassword);
+        await expect(verifyPassword(unicodePassword, unicodeHash)).resolves.toBe(true);
+        await expect(verifyPassword(`${unicodePassword}x`, unicodeHash)).resolves.toBe(false);
     });
     it('treats malformed hashes as a failed comparison', async () => {
         await expect(verifyPassword('anything', 'not-a-hash')).resolves.toBe(false);

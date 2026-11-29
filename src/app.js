@@ -6,6 +6,7 @@ import session from 'express-session';
 import { env, corsOrigins, isProduction } from './config/env.js';
 import { pool } from './config/db.js';
 import { csrfProtection } from './middlewares/csrf.middleware.js';
+import { authenticate } from './middlewares/authentication.middleware.js';
 import { errorHandler, notFoundHandler } from './middlewares/error.middleware.js';
 import { requestLogger } from './middlewares/request-logger.middleware.js';
 import { uploadsRoot } from './middlewares/upload.middleware.js';
@@ -20,8 +21,14 @@ import { productsRouter } from './modules/products/products.routes.js';
 import { servicesRouter } from './modules/services/services.routes.js';
 import { billsRouter } from './modules/bills/bills.routes.js';
 const app = express();
+const ALLOWED_HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD'];
+const allowedHttpMethods = new Set(ALLOWED_HTTP_METHODS);
 app.disable('x-powered-by');
 app.set('trust proxy', env.TRUST_PROXY);
+app.use('/api', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+});
 app.use(helmet({
     crossOriginResourcePolicy: { policy: 'cross-origin' },
 }));
@@ -31,15 +38,26 @@ app.use(cors({
             callback(null, true);
             return;
         }
-        callback(new Error('Origin is not allowed by CORS'));
+        callback(null, false);
     },
     credentials: true,
-    methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
+    methods: ALLOWED_HTTP_METHODS,
     allowedHeaders: ['Content-Type', 'Authorization', 'x-csrf-token'],
     exposedHeaders: ['x-request-id', 'Retry-After', 'X-RateLimit-Limit', 'X-RateLimit-Remaining'],
     maxAge: 600,
 }));
 app.use(requestLogger());
+app.use((req, res, next) => {
+    if (allowedHttpMethods.has(req.method)) {
+        next();
+        return;
+    }
+    res.setHeader('Allow', ALLOWED_HTTP_METHODS.join(', '));
+    res.status(405).json({
+        success: false,
+        error: { code: 'METHOD_NOT_ALLOWED', message: 'HTTP method is not allowed' },
+    });
+});
 app.use(cookieParser());
 app.use(express.json({ limit: '100kb' }));
 app.use(express.urlencoded({ extended: false, limit: '100kb' }));
@@ -66,7 +84,10 @@ app.use('/uploads', express.static(uploadsRoot, {
     fallthrough: true,
     maxAge: '1h',
 }));
-app.get('/health', async (_req, res) => {
+app.get('/health', (_req, res) => {
+    res.json({ status: 'ok' });
+});
+app.get('/health/details', authenticate, async (_req, res) => {
     try {
         await pool.query('SELECT 1');
         res.json({ success: true, data: { status: 'ok', database: 'up' } });

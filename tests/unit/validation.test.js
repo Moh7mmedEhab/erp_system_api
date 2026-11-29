@@ -51,14 +51,20 @@ describe('identity validation', () => {
     });
 });
 describe('password policy', () => {
-    it('requires mixed case, a digit and 8+ characters', () => {
+    it('requires mixed case, a digit and 12+ characters', () => {
         expect(passwordSchema.safeParse('Str0ngPassword').success).toBe(true);
         expect(passwordSchema.safeParse('short1A').success).toBe(false);
         expect(passwordSchema.safeParse('alllowercase1').success).toBe(false);
         expect(passwordSchema.safeParse('ALLUPPERCASE1').success).toBe(false);
         expect(passwordSchema.safeParse('NoDigitsHere').success).toBe(false);
     });
-    it('rejects passwords above the bcrypt byte limit', () => {
-        expect(passwordSchema.safeParse(`A1${'a'.repeat(71)}`).success).toBe(false);
+    it('accepts up to 128 characters and rejects common passwords', () => {
+        expect(passwordSchema.safeParse(`A1${'a'.repeat(126)}`).success).toBe(true);
+        expect(passwordSchema.safeParse(`A1${'a'.repeat(127)}`).success).toBe(false);
+        expect(passwordSchema.safeParse('Password1234').success).toBe(false);
+        expect(passwordSchema.safeParse('Qwerty123456').success).toBe(false);
+    });
+    it('supports long UTF-8 passwords within the character limit', () => {
+        expect(passwordSchema.safeParse(`Aa1${'é'.repeat(63)}`).success).toBe(true);
     });
 });

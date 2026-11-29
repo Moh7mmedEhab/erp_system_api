@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { z } from 'zod';
+import { isCommonPassword, MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from '../utils/password-policy.js';
 const csv = (defaultValue) => z
     .string()
     .default(defaultValue)
@@ -18,7 +19,7 @@ export const SAMPLE_SEED_ADMIN_PASSWORDS = [
     'change-me',
     'password',
 ];
-export const MIN_PRODUCTION_ADMIN_PASSWORD_LENGTH = 12;
+export const MIN_PRODUCTION_ADMIN_PASSWORD_LENGTH = MIN_PASSWORD_LENGTH;
 /**
  * Production-only validation for the bootstrap administrator. The seed keeps
  * an existing password hash, so a weak value here would otherwise only affect a
@@ -45,6 +46,18 @@ export function productionSeedAdminIssues(email, password) {
                 message: `SEED_ADMIN_PASSWORD must be at least ${MIN_PRODUCTION_ADMIN_PASSWORD_LENGTH} characters in production`,
             });
         }
+        else if (password.length > MAX_PASSWORD_LENGTH) {
+            issues.push({
+                field: 'SEED_ADMIN_PASSWORD',
+                message: `SEED_ADMIN_PASSWORD must be at most ${MAX_PASSWORD_LENGTH} characters in production`,
+            });
+        }
+        else if (isCommonPassword(password)) {
+            issues.push({
+                field: 'SEED_ADMIN_PASSWORD',
+                message: 'SEED_ADMIN_PASSWORD must not be a common password in production',
+            });
+        }
     }
     return issues;
 }
@@ -59,9 +72,9 @@ export const envSchema = z
         .min(32, 'SESSION_SECRET must be at least 32 characters long'),
     SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(24 * 30).default(24),
     BCRYPT_ROUNDS: z.coerce.number().int().min(4).max(15).default(12),
-    CORS_ORIGINS: csv('http://localhost:3000'),
+    CORS_ORIGINS: csv(''),
     FRONTEND_ORIGIN: z.string().url().default('http://localhost:3000'),
-    TRUST_PROXY: z.coerce.number().int().min(0).max(10).default(0),
+    TRUST_PROXY: z.coerce.number().int().min(0).max(10).default(() => process.env.VERCEL === '1' ? 1 : 0),
     AUTH_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(10),
     AUTH_RATE_LIMIT_WINDOW_MINUTES: z.coerce.number().int().min(1).default(15),
     UPLOAD_DIR: z.string().min(1).default('uploads/profile-images'),
@@ -76,7 +89,7 @@ export const envSchema = z
     EMAIL_VERIFICATION_TTL_MINUTES: z.coerce.number().int().min(1).default(60),
     PASSWORD_RESET_TTL_MINUTES: z.coerce.number().int().min(1).default(30),
     SEED_ADMIN_EMAIL: z.string().email().optional(),
-    SEED_ADMIN_PASSWORD: z.string().min(8).optional(),
+    SEED_ADMIN_PASSWORD: z.string().min(8).max(MAX_PASSWORD_LENGTH).optional(),
     SEED_ADMIN_NAME: z.string().min(1).default('System Administrator'),
 })
     .superRefine((value, ctx) => {
@@ -87,11 +100,18 @@ export const envSchema = z
             message: 'SESSION_SECRET must be replaced in production',
         });
     }
-    if (value.NODE_ENV === 'production' && value.EMAIL_DELIVERY !== 'smtp') {
+    if (value.NODE_ENV === 'production' && value.EMAIL_DELIVERY === 'console') {
         ctx.addIssue({
             code: 'custom',
             path: ['EMAIL_DELIVERY'],
-            message: 'EMAIL_DELIVERY must be "smtp" in production',
+            message: 'EMAIL_DELIVERY="console" is not allowed in production: it writes verification and reset links to the logs',
+        });
+    }
+    if (value.NODE_ENV === 'production' && value.CORS_ORIGINS.length === 0) {
+        ctx.addIssue({
+            code: 'custom',
+            path: ['CORS_ORIGINS'],
+            message: 'CORS_ORIGINS must contain the production frontend and deployment origins',
         });
     }
     if (value.NODE_ENV === 'production') {
@@ -124,6 +144,11 @@ function loadEnv() {
         console.error(`Invalid environment configuration:\n${details}`);
         process.exit(1);
     }
+    if (parsed.data.NODE_ENV === 'production' && parsed.data.EMAIL_DELIVERY === 'disabled') {
+        // Booting without a mail provider is allowed, but never silent.
+        console.warn('EMAIL_DELIVERY=disabled in production: verification and password-reset emails will not be delivered ' +
+            '(attempts are logged without the token).');
+    }
     return parsed.data;
 }
 export const env = loadEnv();
@@ -144,4 +169,6 @@ export function resolveDatabaseUrl() {
     }
     return env.DATABASE_URL;
 }
-export const corsOrigins = env.CORS_ORIGINS;
+export const corsOrigins = env.CORS_ORIGINS.length > 0
+    ? env.CORS_ORIGINS
+    : isDevelopment ? ['http://localhost:3000'] : [];
