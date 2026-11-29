@@ -4,6 +4,7 @@ import { ZodError } from 'zod';
 import { isProduction } from '../config/env.js';
 import { ApiError, type ErrorCode } from '../utils/api-error.js';
 import { logger } from '../utils/logger.js';
+import { removeRequestUploads } from './upload.middleware.js';
 
 interface PgErrorLike {
   code?: string;
@@ -157,6 +158,10 @@ export const errorHandler: ErrorRequestHandler = (
   res: Response,
   next: NextFunction,
 ) => {
+  // A request can fail after Multer has already written a file to disk (for
+  // example a validation error on the remaining fields). Never leave it behind.
+  removeRequestUploads(req);
+
   if (res.headersSent) {
     next(error);
     return;

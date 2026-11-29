@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import multer from 'multer';
-import type { RequestHandler } from 'express';
+import type { Request, RequestHandler } from 'express';
 import { env } from '../config/env.js';
 import { ApiError } from '../utils/api-error.js';
 import { logger } from '../utils/logger.js';
@@ -108,6 +108,23 @@ export function removeUploadedFile(file: Express.Multer.File | undefined): void 
   } catch {
     // Best effort cleanup: the file may already be gone.
   }
+}
+
+/**
+ * Deletes every file Multer wrote for this request. Called from the central
+ * error handler because validation (or any later middleware) can reject a
+ * request after the upload has already hit disk.
+ */
+export function removeRequestUploads(req: Request): void {
+  const files = req.files;
+  if (Array.isArray(files)) {
+    for (const file of files) removeUploadedFile(file);
+  } else if (files) {
+    for (const group of Object.values(files)) {
+      for (const file of group) removeUploadedFile(file);
+    }
+  }
+  removeUploadedFile(req.file);
 }
 
 /**

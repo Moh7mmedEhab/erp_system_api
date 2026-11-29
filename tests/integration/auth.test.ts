@@ -1,3 +1,4 @@
+import { readdirSync } from 'node:fs';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import {
@@ -11,7 +12,7 @@ import {
 import { resetTestDatabase } from '../setup/test-database.js';
 import { pool } from '../../src/config/db.js';
 import { hashOpaqueToken } from '../../src/utils/tokens.js';
-import { removeStoredImage } from '../../src/middlewares/upload.middleware.js';
+import { removeStoredImage, uploadDirectory } from '../../src/middlewares/upload.middleware.js';
 import { clearCapturedEmails, getLastCapturedEmail } from '../../src/utils/email.js';
 
 beforeAll(async () => {
@@ -437,6 +438,27 @@ describe('profile image upload', () => {
 
     expect(response.status).toBe(400);
     expect(response.body.error.message).toMatch(/profile_image/i);
+  });
+
+  it('removes the uploaded file when a later field fails validation', async () => {
+    const user = await signupAndVerify();
+    const session = await loginAs(user.email, user.password);
+    const before = readdirSync(uploadDirectory);
+
+    const response = await session.agent
+      .patch('/api/v1/customers/me/profile')
+      .set('x-csrf-token', session.csrfToken)
+      .field('unexpected', 'value')
+      .attach('profile_image', validPng, {
+        filename: 'avatar.png',
+        contentType: 'image/png',
+      });
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe('VALIDATION_ERROR');
+
+    const leftover = readdirSync(uploadDirectory).filter((file) => !before.includes(file));
+    expect(leftover).toEqual([]);
   });
 });
 
