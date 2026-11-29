@@ -6,6 +6,7 @@ import session from 'express-session';
 import { env, corsOrigins, isProduction } from './config/env.js';
 import { pool } from './config/db.js';
 import { csrfProtection } from './middlewares/csrf.middleware.js';
+import { authenticate } from './middlewares/authentication.middleware.js';
 import { errorHandler, notFoundHandler } from './middlewares/error.middleware.js';
 import { requestLogger } from './middlewares/request-logger.middleware.js';
 import { uploadsRoot } from './middlewares/upload.middleware.js';
@@ -70,7 +71,10 @@ app.use('/uploads', express.static(uploadsRoot, {
     fallthrough: true,
     maxAge: '1h',
 }));
-app.get('/health', async (_req, res) => {
+app.get('/health', (_req, res) => {
+    res.json({ status: 'ok' });
+});
+app.get('/health/details', authenticate, async (_req, res) => {
     try {
         await pool.query('SELECT 1');
         res.json({ success: true, data: { status: 'ok', database: 'up' } });
