@@ -24,7 +24,17 @@
     "declaration": false,
     "sourceMap": true,
     "verbatimModuleSyntax": true,
-    "isolatedModules": true
+    "isolatedModules": true,
+
+    // Vercel's @vercel/node builder type-checks the entry with its own
+    // module resolver, which resolves dual-package imports through the
+    // CommonJS "require" condition. That picks helmet's index.d.cts and
+    // types the ESM default import as the module namespace (TS2349).
+    // Pin the type resolution to helmet's ESM declarations; this is
+    // type-only and never rewrites the emitted import specifier.
+    "paths": {
+      "helmet": ["./node_modules/helmet/index.d.mts"]
+    }
   },
   "include": ["src/**/*.ts", "database/**/*.ts", "tests/**/*.ts", "vitest.config.ts"],
   "exclude": ["node_modules", "dist"]
