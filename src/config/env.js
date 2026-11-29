@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { z } from 'zod';
+import { isCommonPassword, MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from '../utils/password-policy.js';
 const csv = (defaultValue) => z
     .string()
     .default(defaultValue)
@@ -18,7 +19,7 @@ export const SAMPLE_SEED_ADMIN_PASSWORDS = [
     'change-me',
     'password',
 ];
-export const MIN_PRODUCTION_ADMIN_PASSWORD_LENGTH = 12;
+export const MIN_PRODUCTION_ADMIN_PASSWORD_LENGTH = MIN_PASSWORD_LENGTH;
 /**
  * Production-only validation for the bootstrap administrator. The seed keeps
  * an existing password hash, so a weak value here would otherwise only affect a
@@ -43,6 +44,18 @@ export function productionSeedAdminIssues(email, password) {
             issues.push({
                 field: 'SEED_ADMIN_PASSWORD',
                 message: `SEED_ADMIN_PASSWORD must be at least ${MIN_PRODUCTION_ADMIN_PASSWORD_LENGTH} characters in production`,
+            });
+        }
+        else if (password.length > MAX_PASSWORD_LENGTH) {
+            issues.push({
+                field: 'SEED_ADMIN_PASSWORD',
+                message: `SEED_ADMIN_PASSWORD must be at most ${MAX_PASSWORD_LENGTH} characters in production`,
+            });
+        }
+        else if (isCommonPassword(password)) {
+            issues.push({
+                field: 'SEED_ADMIN_PASSWORD',
+                message: 'SEED_ADMIN_PASSWORD must not be a common password in production',
             });
         }
     }
@@ -76,7 +89,7 @@ export const envSchema = z
     EMAIL_VERIFICATION_TTL_MINUTES: z.coerce.number().int().min(1).default(60),
     PASSWORD_RESET_TTL_MINUTES: z.coerce.number().int().min(1).default(30),
     SEED_ADMIN_EMAIL: z.string().email().optional(),
-    SEED_ADMIN_PASSWORD: z.string().min(8).optional(),
+    SEED_ADMIN_PASSWORD: z.string().min(8).max(MAX_PASSWORD_LENGTH).optional(),
     SEED_ADMIN_NAME: z.string().min(1).default('System Administrator'),
 })
     .superRefine((value, ctx) => {

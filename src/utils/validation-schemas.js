@@ -1,17 +1,17 @@
 import { z } from 'zod';
 import { dec } from './money.js';
 import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from './pagination.js';
-import { passwordExceedsBcryptLimit } from './password.js';
+import { isCommonPassword, MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from './password-policy.js';
 /**
  * Shared password policy. Used by signup, reset, change-password and
  * administrator-created accounts so the rule can never drift between flows.
  */
 export const passwordSchema = z
     .string()
-    .min(8, 'Password must be at least 8 characters')
-    .max(128, 'Password must be at most 128 characters')
-    .refine((value) => !passwordExceedsBcryptLimit(value), {
-    message: 'Password must be at most 72 bytes',
+    .min(MIN_PASSWORD_LENGTH, `Password must be at least ${MIN_PASSWORD_LENGTH} characters`)
+    .max(MAX_PASSWORD_LENGTH, `Password must be at most ${MAX_PASSWORD_LENGTH} characters`)
+    .refine((value) => !isCommonPassword(value), {
+    message: 'Password is too common',
 })
     .refine((value) => /[a-z]/.test(value), {
     message: 'Password must contain a lowercase letter',
