@@ -16,7 +16,7 @@ const bool = z
   .enum(['true', 'false', '1', '0'])
   .transform((value) => value === 'true' || value === '1');
 
-const envSchema = z
+export const envSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
     PORT: z.coerce.number().int().min(1).max(65_535).default(4000),
@@ -60,6 +60,13 @@ const envSchema = z
         code: 'custom',
         path: ['SESSION_SECRET'],
         message: 'SESSION_SECRET must be replaced in production',
+      });
+    }
+    if (value.NODE_ENV === 'production' && value.EMAIL_DELIVERY !== 'smtp') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['EMAIL_DELIVERY'],
+        message: 'EMAIL_DELIVERY must be "smtp" in production',
       });
     }
     if (value.EMAIL_DELIVERY === 'smtp' && !value.SMTP_HOST) {

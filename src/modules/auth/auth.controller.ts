@@ -12,11 +12,9 @@ export const signup: RequestHandler = asyncHandler(async (req, res) => {
   const input = req.body as SignupInput;
   const result = await authService.signup(input);
 
-  const payload: Record<string, unknown> = { customer: result.account };
-  if (result.devVerificationToken) {
-    payload.dev_verification_token = result.devVerificationToken;
-  }
-  sendSuccess(res, payload, 201);
+  // Verification tokens are delivered out of band (SMTP or the server log) and
+  // are never part of an HTTP response.
+  sendSuccess(res, { customer: result.account }, 201);
 });
 
 export const verifyEmail: RequestHandler = asyncHandler(async (req, res) => {
@@ -63,15 +61,12 @@ export const csrfToken: RequestHandler = asyncHandler(async (req, res) => {
 
 export const forgotPassword: RequestHandler = asyncHandler(async (req, res) => {
   const { email } = req.body as { email: string };
-  const result = await authService.forgotPassword(email);
+  await authService.forgotPassword(email);
 
-  const payload: Record<string, unknown> = {
+  // Identical response for known and unknown addresses (no account enumeration).
+  sendSuccess(res, {
     message: 'If an account with that email exists, a password reset link has been sent.',
-  };
-  if (result.devResetToken) {
-    payload.dev_reset_token = result.devResetToken;
-  }
-  sendSuccess(res, payload);
+  });
 });
 
 export const verifyResetToken: RequestHandler = asyncHandler(async (req, res) => {

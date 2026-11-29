@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import {
   DEFAULT_PASSWORD,
@@ -12,14 +12,28 @@ import { resetTestDatabase } from '../setup/test-database.js';
 import { pool } from '../../src/config/db.js';
 import { hashOpaqueToken } from '../../src/utils/tokens.js';
 import { removeStoredImage } from '../../src/middlewares/upload.middleware.js';
+import { clearCapturedEmails, getLastCapturedEmail } from '../../src/utils/email.js';
 
 beforeAll(async () => {
   await resetTestDatabase();
 });
 
+beforeEach(() => {
+  clearCapturedEmails();
+});
+
 afterAll(async () => {
   await closeDatabase();
 });
+
+/** Tokens are only delivered by email/log, never by the HTTP response. */
+function tokenFromLatestEmail(): string {
+  const email = getLastCapturedEmail();
+  if (!email) throw new Error('No email was captured');
+  const match = /[?&]token=([^&\s]+)/.exec(email.text);
+  if (!match?.[1]) throw new Error(`No token in captured email: ${email.text}`);
+  return decodeURIComponent(match[1]);
+}
 
 async function signup(overrides: Record<string, unknown> = {}) {
   const email = (overrides.email as string | undefined) ?? uniqueEmail('signup');
@@ -32,7 +46,7 @@ async function signup(overrides: Record<string, unknown> = {}) {
 async function signupAndVerify(): Promise<{ email: string; password: string }> {
   const { response, email } = await signup();
   expect(response.status).toBe(201);
-  const token = response.body.data.dev_verification_token as string;
+  const token = tokenFromLatestEmail();
   const verified = await request(app)
     .post('/api/v1/auth/verify-email')
     .send({ token });
@@ -62,7 +76,8 @@ describe('POST /auth/signup', () => {
     });
     expect(response.body.data.customer).not.toHaveProperty('password');
     expect(response.body.data.customer).not.toHaveProperty('password_hash');
-    expect(response.body.data.dev_verification_token).toBeTypeOf('string');
+    expect(response.body.data).not.toHaveProperty('dev_verification_token');
+    expect(JSON.stringify(response.body)).not.toContain(tokenFromLatestEmail());
   });
 
   it('normalizes the email to lowercase', async () => {
@@ -101,8 +116,8 @@ describe('POST /auth/signup', () => {
 
 describe('email verification', () => {
   it('activates the account and allows login', async () => {
-    const { response, email } = await signup();
-    const token = response.body.data.dev_verification_token as string;
+    const { email } = await signup();
+    const token = tokenFromLatestEmail();
 
     const verified = await request(app).post('/api/v1/auth/verify-email').send({ token });
     expect(verified.status).toBe(200);
@@ -116,8 +131,8 @@ describe('email verification', () => {
   });
 
   it('rejects a reused token', async () => {
-    const { response } = await signup();
-    const token = response.body.data.dev_verification_token as string;
+    await signup();
+    const token = tokenFromLatestEmail();
 
     await request(app).post('/api/v1/auth/verify-email').send({ token });
     const reused = await request(app).post('/api/v1/auth/verify-email').send({ token });
@@ -434,8 +449,10 @@ describe('password reset', () => {
       .post('/api/v1/auth/forgot-password')
       .send({ email: user.email });
     expect(forgot.status).toBe(200);
-    const token = forgot.body.data.dev_reset_token as string;
+    expect(forgot.body.data).not.toHaveProperty('dev_reset_token');
+    const token = tokenFromLatestEmail();
     expect(token).toBeTypeOf('string');
+    expect(JSON.stringify(forgot.body)).not.toContain(token);
 
     const verify = await request(app)
       .post('/api/v1/auth/forgot-password/verify')
@@ -478,22 +495,20 @@ describe('password reset', () => {
       .send({ email: uniqueEmail('unknown') });
 
     expect(response.status).toBe(200);
-    expect(response.body.data.dev_reset_token).toBeUndefined();
+    expect(response.body.data).not.toHaveProperty('dev_reset_token');
     expect(response.body.data.message).toMatch(/if an account/i);
+    // No email is produced for an address that does not exist.
+    expect(getLastCapturedEmail()).toBeUndefined();
   });
 
   it('invalidates previously issued reset tokens', async () => {
     const user = await signupAndVerify();
 
-    const first = await request(app)
-      .post('/api/v1/auth/forgot-password')
-      .send({ email: user.email });
-    const firstToken = first.body.data.dev_reset_token as string;
+    await request(app).post('/api/v1/auth/forgot-password').send({ email: user.email });
+    const firstToken = tokenFromLatestEmail();
 
-    const second = await request(app)
-      .post('/api/v1/auth/forgot-password')
-      .send({ email: user.email });
-    const secondToken = second.body.data.dev_reset_token as string;
+    await request(app).post('/api/v1/auth/forgot-password').send({ email: user.email });
+    const secondToken = tokenFromLatestEmail();
 
     const firstVerify = await request(app)
       .post('/api/v1/auth/forgot-password/verify')

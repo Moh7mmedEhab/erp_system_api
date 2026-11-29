@@ -1,8 +1,8 @@
-import { env, isProduction } from '../../config/env.js';
+import { env } from '../../config/env.js';
 import { ApiError } from '../../utils/api-error.js';
 import { generateOpaqueToken, hashOpaqueToken } from '../../utils/tokens.js';
 import { hashPassword, verifyPassword } from '../../utils/password.js';
-import { isEmailDeliveryConfigured, sendPasswordResetEmail, sendVerificationEmail } from '../../utils/email.js';
+import { sendPasswordResetEmail, sendVerificationEmail } from '../../utils/email.js';
 import { toPublicCustomer } from '../../utils/serializers.js';
 import { buildPaginationMeta, type PaginationMeta } from '../../utils/http.js';
 import * as authRepository from './auth.repositories.js';
@@ -11,7 +11,6 @@ import { authErrors } from './auth.errors.js';
 import type {
   AuthAccountRow,
   AuthenticatedAccount,
-  ForgotPasswordResult,
   LoginAuditRow,
   LoginResult,
   RequestContext,
@@ -61,11 +60,7 @@ export async function signup(input: {
   const account = await authRepository.findAccountById(customerId);
   if (!account) throw new Error('Account disappeared after creation');
 
-  const result: SignupResult = { account: toPublicCustomer(account) };
-  if (!isProduction && !isEmailDeliveryConfigured()) {
-    result.devVerificationToken = token;
-  }
-  return result;
+  return { account: toPublicCustomer(account) };
 }
 
 export async function verifyEmail(token: string): Promise<void> {
@@ -146,13 +141,13 @@ export async function login(
   };
 }
 
-export async function forgotPassword(emailInput: string): Promise<ForgotPasswordResult> {
+export async function forgotPassword(emailInput: string): Promise<void> {
   const email = emailInput.toLowerCase();
   const account = await authRepository.findAccountByEmail(email);
 
   // Always the same outcome for unknown and known addresses (no enumeration).
   if (!account || account.status === 'disabled') {
-    return {};
+    return;
   }
 
   await authRepository.invalidatePasswordResetTokens(account.id);
@@ -160,12 +155,6 @@ export async function forgotPassword(emailInput: string): Promise<ForgotPassword
   const expiresAt = new Date(Date.now() + env.PASSWORD_RESET_TTL_MINUTES * 60_000);
   await authRepository.createPasswordResetToken(account.id, hashOpaqueToken(token), expiresAt);
   await sendPasswordResetEmail(email, token);
-
-  const result: ForgotPasswordResult = {};
-  if (!isProduction && !isEmailDeliveryConfigured()) {
-    result.devResetToken = token;
-  }
-  return result;
 }
 
 export async function verifyResetToken(

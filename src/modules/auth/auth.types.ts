@@ -40,13 +40,6 @@ export interface LoginResult {
 
 export interface SignupResult {
   account: PublicCustomer;
-  /** Only populated outside production when SMTP delivery is not configured. */
-  devVerificationToken?: string;
-}
-
-export interface ForgotPasswordResult {
-  /** Only populated outside production when SMTP delivery is not configured. */
-  devResetToken?: string;
 }
 
 export interface LoginAuditRow {

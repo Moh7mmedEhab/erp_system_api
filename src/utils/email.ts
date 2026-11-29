@@ -1,8 +1,29 @@
 import nodemailer, { type Transporter } from 'nodemailer';
-import { env, isProduction } from '../config/env.js';
+import { env, isProduction, isTest } from '../config/env.js';
 import { logger } from './logger.js';
 
 let transporter: Transporter | null = null;
+
+export interface CapturedEmail {
+  to: string;
+  subject: string;
+  text: string;
+}
+
+/**
+ * Test-only in-memory outbox. Integration tests read verification and reset
+ * tokens from here because those tokens are deliberately absent from every
+ * HTTP response.
+ */
+const capturedEmails: CapturedEmail[] = [];
+
+export function getLastCapturedEmail(): CapturedEmail | undefined {
+  return capturedEmails[capturedEmails.length - 1];
+}
+
+export function clearCapturedEmails(): void {
+  capturedEmails.length = 0;
+}
 
 function getTransporter(): Transporter {
   if (transporter) return transporter;
@@ -18,13 +39,14 @@ function getTransporter(): Transporter {
   return transporter;
 }
 
-export function isEmailDeliveryConfigured(): boolean {
-  return env.EMAIL_DELIVERY === 'smtp';
-}
-
 async function deliver(to: string, subject: string, text: string): Promise<void> {
   if (env.EMAIL_DELIVERY === 'smtp') {
     await getTransporter().sendMail({ from: env.EMAIL_FROM, to, subject, text });
+    return;
+  }
+
+  if (isTest) {
+    capturedEmails.push({ to, subject, text });
     return;
   }
 
