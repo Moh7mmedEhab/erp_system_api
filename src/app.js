@@ -22,6 +22,10 @@ import { billsRouter } from './modules/bills/bills.routes.js';
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', env.TRUST_PROXY);
+app.use('/api', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+});
 app.use(helmet({
     crossOriginResourcePolicy: { policy: 'cross-origin' },
 }));
