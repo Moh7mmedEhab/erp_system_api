@@ -1,8 +1,14 @@
 /**
- * Loaded by Vitest before any test module. Values are set before `dotenv` runs,
- * so a developer's .env can never redirect the test suite at the development
- * database.
+ * Loaded by Vitest before any test module.
+ *
+ * `.env` is read first so the suite uses the developer's configured database,
+ * then the test-only values below override it (bcrypt rounds, rate limits,
+ * upload directory, email delivery). A developer's `.env` can still never wipe
+ * the development database: `tests/setup/test-database.ts` refuses to reset any
+ * database whose name does not contain "test".
  */
+import 'dotenv/config';
+
 process.env.NODE_ENV = 'test';
 
 process.env.DATABASE_URL ??= 'postgresql://postgres:6642@localhost:5432/erp_system';
