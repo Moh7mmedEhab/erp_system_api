@@ -15,8 +15,12 @@ const MIME_EXTENSIONS: Record<string, string> = {
 
 export const ALLOWED_IMAGE_MIME_TYPES = Object.keys(MIME_EXTENSIONS);
 
-const uploadRoot = path.resolve(process.cwd(), path.dirname(env.UPLOAD_DIR));
+/**
+ * `UPLOAD_DIR` is the single source of truth: the Multer destination, the
+ * `express.static` root and the delete helper all derive from these two paths.
+ */
 export const uploadDirectory = path.resolve(process.cwd(), env.UPLOAD_DIR);
+export const uploadsRoot = path.dirname(uploadDirectory);
 mkdirSync(uploadDirectory, { recursive: true });
 
 const storage = multer.diskStorage({
@@ -97,7 +101,7 @@ export const profileImageUpload: RequestHandler[] = [
 
 /** Public URL path stored in `customers.profile_image`. */
 export function buildPublicImagePath(filename: string): string {
-  const relative = path.relative(uploadRoot, path.join(uploadDirectory, filename));
+  const relative = path.relative(uploadsRoot, path.join(uploadDirectory, filename));
   return `/uploads/${relative.split(path.sep).join('/')}`;
 }
 
@@ -134,7 +138,6 @@ export function removeRequestUploads(req: Request): void {
 export function removeStoredImage(publicPath: string): void {
   if (!publicPath.startsWith('/uploads/')) return;
 
-  const uploadsRoot = path.resolve(process.cwd(), 'uploads');
   const absolute = path.resolve(uploadsRoot, publicPath.slice('/uploads/'.length));
   if (!absolute.startsWith(`${uploadsRoot}${path.sep}`)) return;
 

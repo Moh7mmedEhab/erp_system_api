@@ -1,4 +1,3 @@
-import path from 'node:path';
 import express, { type Express } from 'express';
 import helmet from 'helmet';
 import cors from 'cors';
@@ -9,6 +8,7 @@ import { pool } from './config/db.js';
 import { csrfProtection } from './middlewares/csrf.middleware.js';
 import { errorHandler, notFoundHandler } from './middlewares/error.middleware.js';
 import { requestLogger } from './middlewares/request-logger.middleware.js';
+import { uploadsRoot } from './middlewares/upload.middleware.js';
 import { PgSessionStore } from './modules/auth/auth.session-store.js';
 import { SESSION_COOKIE_NAME } from './modules/auth/auth.constants.js';
 import { authRouter } from './modules/auth/auth.routes.js';
@@ -77,7 +77,7 @@ export function createApp(): Express {
   // Uploaded profile images are served read-only from a dedicated directory.
   app.use(
     '/uploads',
-    express.static(path.resolve(process.cwd(), 'uploads'), {
+    express.static(uploadsRoot, {
       index: false,
       dotfiles: 'deny',
       fallthrough: true,
