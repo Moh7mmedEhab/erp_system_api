@@ -15,7 +15,7 @@ export function requestLogger() {
             logger.info('http_request', {
                 requestId,
                 method: req.method,
-                path: req.path,
+                path: req.originalUrl.split('?')[0],
                 status: res.statusCode,
                 durationMs: Math.round(durationMs * 10) / 10,
                 ip: req.ip,
