@@ -65,6 +65,12 @@ SEED_ADMIN_EMAIL=admin@erp.local
 SEED_ADMIN_PASSWORD=<a strong password>
 ```
 
+> **Production:** the app refuses to start with sample secrets. Replace
+> `SESSION_SECRET`, use `EMAIL_DELIVERY=smtp` with `SMTP_HOST`, and replace the
+> sample `SEED_ADMIN_EMAIL`/`SEED_ADMIN_PASSWORD` (the password must be at least
+> 12 characters). Re-running `npm run db:seed` never overwrites the password
+> hash of an administrator that already exists.
+
 Create both databases:
 
 ```bash

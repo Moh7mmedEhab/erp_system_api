@@ -28,3 +28,40 @@ describe('production email delivery', () => {
     expect(envSchema.safeParse(productionBase).success).toBe(true);
   });
 });
+
+describe('production bootstrap administrator', () => {
+  it.each([
+    ['admin@erp.local', 'A-very-strong-password-1'],
+    ['ops@example.com', 'Admin12345!'],
+    ['ops@example.com', 'CHANGE_ME'],
+    ['ops@example.com', 'short'],
+  ])('rejects sample or weak credentials (%s / %s)', (email, password) => {
+    const result = envSchema.safeParse({
+      ...productionBase,
+      SEED_ADMIN_EMAIL: email,
+      SEED_ADMIN_PASSWORD: password,
+    });
+
+    expect(result.success).toBe(false);
+  });
+
+  it('accepts a strong, non-sample administrator', () => {
+    const result = envSchema.safeParse({
+      ...productionBase,
+      SEED_ADMIN_EMAIL: 'ops@example.com',
+      SEED_ADMIN_PASSWORD: 'A-very-strong-password-1',
+    });
+
+    expect(result.success).toBe(true);
+  });
+
+  it('allows the example placeholder outside production', () => {
+    const result = envSchema.safeParse({
+      ...productionBase,
+      NODE_ENV: 'development',
+      SEED_ADMIN_PASSWORD: 'CHANGE_ME',
+    });
+
+    expect(result.success).toBe(true);
+  });
+});

@@ -1,14 +1,32 @@
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import pg from 'pg';
-import { resolveDatabaseUrl } from '../src/config/env.js';
+import { productionSeedAdminIssues, resolveDatabaseUrl } from '../src/config/env.js';
 import { hashPassword } from '../src/utils/password.js';
 
 const { Client } = pg;
 const SEEDS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'seeds');
 
-async function seedAdmin(client: pg.Client): Promise<void> {
+/**
+ * Defense in depth: environment validation already rejects these values in
+ * production, but the seed must never create a guessable bootstrap account if
+ * it is invoked in an unusual way.
+ */
+export function assertProductionAdminCredentials(email: string, password: string): void {
+  if (process.env.NODE_ENV !== 'production') return;
+
+  const issues = productionSeedAdminIssues(email, password);
+  if (issues.length > 0) {
+    throw new Error(
+      `Refusing to seed a production administrator: ${issues
+        .map((issue) => issue.message)
+        .join('; ')}`,
+    );
+  }
+}
+
+export async function seedAdmin(client: pg.Client): Promise<void> {
   const email = process.env.SEED_ADMIN_EMAIL;
   const password = process.env.SEED_ADMIN_PASSWORD;
   const name = process.env.SEED_ADMIN_NAME ?? 'System Administrator';
@@ -18,13 +36,14 @@ async function seedAdmin(client: pg.Client): Promise<void> {
     return;
   }
 
+  assertProductionAdminCredentials(email, password);
+
   const passwordHash = await hashPassword(password);
   const { rows } = await client.query<{ id: string }>(
     `INSERT INTO customers (name, email, password_hash, status, email_verified_at)
      VALUES ($1, $2, $3, 'active', now())
      ON CONFLICT (email) DO UPDATE
-       SET password_hash = EXCLUDED.password_hash,
-           status = 'active',
+       SET status = 'active',
            email_verified_at = COALESCE(customers.email_verified_at, now())
      RETURNING id`,
     [name, email.toLowerCase(), passwordHash],
@@ -75,7 +94,14 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch((error: unknown) => {
-  console.error(`[seed] ${error instanceof Error ? error.message : String(error)}`);
-  process.exit(1);
-});
+// Importing this module (for tests) must not run the seed.
+const invokedDirectly =
+  process.argv[1] !== undefined &&
+  import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+
+if (invokedDirectly) {
+  main().catch((error: unknown) => {
+    console.error(`[seed] ${error instanceof Error ? error.message : String(error)}`);
+    process.exit(1);
+  });
+}

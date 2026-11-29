@@ -16,6 +16,56 @@ const bool = z
   .enum(['true', 'false', '1', '0'])
   .transform((value) => value === 'true' || value === '1');
 
+/** Values shipped in `.env.example`; never acceptable in production. */
+export const SAMPLE_SEED_ADMIN_EMAIL = 'admin@erp.local';
+export const SAMPLE_SEED_ADMIN_PASSWORDS = [
+  'CHANGE_ME',
+  'Admin12345!',
+  'change-me',
+  'password',
+] as const;
+export const MIN_PRODUCTION_ADMIN_PASSWORD_LENGTH = 12;
+
+export interface SeedAdminCredentialIssue {
+  field: 'SEED_ADMIN_EMAIL' | 'SEED_ADMIN_PASSWORD';
+  message: string;
+}
+
+/**
+ * Production-only validation for the bootstrap administrator. The seed keeps
+ * an existing password hash, so a weak value here would otherwise only affect a
+ * brand-new database.
+ */
+export function productionSeedAdminIssues(
+  email: string | undefined,
+  password: string | undefined,
+): SeedAdminCredentialIssue[] {
+  const issues: SeedAdminCredentialIssue[] = [];
+
+  if (email && email.toLowerCase() === SAMPLE_SEED_ADMIN_EMAIL) {
+    issues.push({
+      field: 'SEED_ADMIN_EMAIL',
+      message: 'SEED_ADMIN_EMAIL must not be the sample address in production',
+    });
+  }
+
+  if (password) {
+    if ((SAMPLE_SEED_ADMIN_PASSWORDS as readonly string[]).includes(password)) {
+      issues.push({
+        field: 'SEED_ADMIN_PASSWORD',
+        message: 'SEED_ADMIN_PASSWORD must not be a sample value in production',
+      });
+    } else if (password.length < MIN_PRODUCTION_ADMIN_PASSWORD_LENGTH) {
+      issues.push({
+        field: 'SEED_ADMIN_PASSWORD',
+        message: `SEED_ADMIN_PASSWORD must be at least ${MIN_PRODUCTION_ADMIN_PASSWORD_LENGTH} characters in production`,
+      });
+    }
+  }
+
+  return issues;
+}
+
 export const envSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -68,6 +118,14 @@ export const envSchema = z
         path: ['EMAIL_DELIVERY'],
         message: 'EMAIL_DELIVERY must be "smtp" in production',
       });
+    }
+    if (value.NODE_ENV === 'production') {
+      for (const issue of productionSeedAdminIssues(
+        value.SEED_ADMIN_EMAIL,
+        value.SEED_ADMIN_PASSWORD,
+      )) {
+        ctx.addIssue({ code: 'custom', path: [issue.field], message: issue.message });
+      }
     }
     if (value.EMAIL_DELIVERY === 'smtp' && !value.SMTP_HOST) {
       ctx.addIssue({
