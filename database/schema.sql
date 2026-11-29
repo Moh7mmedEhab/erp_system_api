@@ -2,7 +2,7 @@
 -- ERP System API - complete schema
 -- GENERATED FILE: do not edit by hand.
 -- Source of truth: database/migrations/*.sql
--- Regenerate with: npx tsx database/build-schema.ts
+-- Regenerate with: node database/build-schema.js
 -- ===========================================================================
 
 -- >>> 001_initial_schema.sql

@@ -1,6 +1,6 @@
 # ERP System API
 
-A production-minded ERP REST API built with **Node.js 20+, TypeScript (strict), Express 5, Zod 4 and PostgreSQL** — no ORM, no floating-point money, and PostgreSQL-backed sessions.
+A production-minded ERP REST API built with **Node.js 22+, JavaScript ES modules, Express 5, Zod 4 and PostgreSQL** — no ORM, no floating-point money, and PostgreSQL-backed sessions.
 
 It covers authentication, role-based access control, customer accounts, employees, financial notes, products, services and multi-line bills.
 
@@ -10,8 +10,8 @@ It covers authentication, role-based access control, customer accounts, employee
 
 | Concern | Choice |
 | --- | --- |
-| Runtime | Node.js ≥ 20.11, native ES modules |
-| Language | TypeScript (strict, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`) |
+| Runtime | Node.js 22, native ES modules |
+| Language | JavaScript (native ES modules) |
 | HTTP | Express 5 |
 | Validation | Zod 4 (strict object schemas) |
 | Database | PostgreSQL 14+, `pg` with parameterized SQL only |
@@ -88,9 +88,9 @@ npm run db:seed      # permission catalog, base roles, bootstrap admin
 ### 5. Run
 
 ```bash
-npm run dev          # tsx watch
+npm run dev          # Node watch mode
 # or
-npm run build && npm start
+npm start
 ```
 
 Health check: `GET http://localhost:4000/health`
@@ -102,9 +102,7 @@ Health check: `GET http://localhost:4000/health`
 | Script | Purpose |
 | --- | --- |
 | `npm run dev` | Watch-mode development server |
-| `npm run build` | Compile to `dist/` (`tsconfig.build.json`) |
-| `npm start` | Run the compiled server |
-| `npm run typecheck` | Type-check `src`, `tests` and `database` |
+| `npm start` | Run the server directly with Node.js |
 | `npm run db:migrate` | Apply pending migrations |
 | `npm run db:seed` | Run SQL seeds + bootstrap admin |
 | `npm run db:reset` | Drop and recreate the schema (test databases only unless `ALLOW_DB_RESET=true`) |
@@ -125,6 +123,25 @@ Integration tests run against a **real PostgreSQL database** rebuilt from the mi
 ```bash
 npm test
 ```
+
+---
+
+## Vercel deployment
+
+The project uses Vercel's Express entry point at `src/server.js`; no compile
+step is needed. Configure these production environment variables in
+Vercel before deploying:
+
+- `DATABASE_URL` for a PostgreSQL service reachable from Vercel.
+- `SESSION_SECRET` with at least 32 random characters.
+- `CORS_ORIGINS` as a comma-separated list of the deployed frontend origins.
+- `EMAIL_DELIVERY=smtp`, `SMTP_HOST`, and any required SMTP credentials.
+- `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` for a new database bootstrap.
+
+Vercel uploads are written under `/tmp`, which is writable but temporary and
+local to a function instance. Profile images therefore do not persist reliably
+or work as durable public assets on Vercel; use external object storage for
+persistent image hosting.
 
 ---
 
