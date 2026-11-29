@@ -44,9 +44,9 @@ export async function resetAdminPassword(client, emailInput, password) {
 
 async function main() {
     const email = process.env.ADMIN_RESET_EMAIL ?? process.env.SEED_ADMIN_EMAIL;
-    const password = process.env.ADMIN_RESET_PASSWORD;
+    const password = process.env.ADMIN_RESET_PASSWORD ?? process.env.SEED_ADMIN_PASSWORD;
     if (!email || !password) {
-        throw new Error('Set ADMIN_RESET_EMAIL (or SEED_ADMIN_EMAIL) and ADMIN_RESET_PASSWORD');
+        throw new Error('Set ADMIN_RESET_EMAIL (or SEED_ADMIN_EMAIL) and ADMIN_RESET_PASSWORD (or SEED_ADMIN_PASSWORD)');
     }
     if (!resetPasswordAllowed(password)) {
         throw new Error('ADMIN_RESET_PASSWORD does not meet the administrator password policy');

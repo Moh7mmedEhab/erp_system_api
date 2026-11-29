@@ -83,6 +83,7 @@ createdb -U postgres erp_system_test
 ```bash
 npm run db:migrate   # applies database/migrations/*.sql
 npm run db:seed      # permission catalog, base roles, bootstrap admin
+npm run db:deploy    # migrate and seed a deployment database
 ```
 
 ### 5. Run
@@ -105,6 +106,7 @@ Health check: `GET http://localhost:4000/health`
 | `npm start` | Run the server directly with Node.js |
 | `npm run db:migrate` | Apply pending migrations |
 | `npm run db:seed` | Run SQL seeds + bootstrap admin |
+| `npm run db:deploy` | Apply migrations and seed roles/admin for a deployment database |
 | `npm run db:reset` | Drop and recreate the schema (test databases only unless `ALLOW_DB_RESET=true`) |
 | `npm test` | Full Vitest suite |
 | `npm run test:unit` | Unit tests only |
@@ -143,10 +145,17 @@ Authentication rate-limit counters are stored in PostgreSQL and shared between
 Vercel instances. The API currently applies rate limits to authentication routes.
 
 For a one-off administrator password reset, set `ADMIN_RESET_EMAIL` (or
-`SEED_ADMIN_EMAIL`) and `ADMIN_RESET_PASSWORD` in a trusted operator environment,
+`SEED_ADMIN_EMAIL`) and `ADMIN_RESET_PASSWORD` (or `SEED_ADMIN_PASSWORD`) in a trusted operator environment,
 then run `npm run admin:reset-password`. The command accepts only an existing
 admin account, applies the password policy, and revokes that account's sessions;
 the normal seed continues to preserve existing password hashes.
+
+Run `npm run db:deploy` once against the intended database to apply migrations
+and seed the permission catalog, roles, and a missing bootstrap administrator
+from `SEED_ADMIN_EMAIL`/`SEED_ADMIN_PASSWORD`. Re-running it does not change an
+existing administrator password; use `npm run admin:reset-password` when the
+stored hash needs to be replaced. Keep passwords in deployment environment
+variables, never in SQL migration files.
 
 Vercel uploads are written under `/tmp`, which is writable but temporary and
 local to a function instance. Profile images therefore do not persist reliably

@@ -125,6 +125,32 @@ describe('bootstrap administrator seed', () => {
         expect(newLogin.status).toBe(200);
     });
 
+    it('uses the configured seed password when the reset-specific variable is omitted', async () => {
+        const email = 'reset-from-seed-admin@example.com';
+        const oldPassword = 'OldSeedAdminPassword1';
+        const newPassword = 'ConfiguredSeedPassword2';
+        const admin = await createTestCustomer({ email, password: oldPassword, role: 'admin' });
+        const childEnv = {
+            ...process.env,
+            SEED_ADMIN_EMAIL: email,
+            SEED_ADMIN_PASSWORD: newPassword,
+        };
+        delete childEnv.ADMIN_RESET_EMAIL;
+        delete childEnv.ADMIN_RESET_PASSWORD;
+        const command = spawnSync(process.execPath, ['database/admin-reset-password.js'], {
+            cwd: process.cwd(),
+            encoding: 'utf8',
+            env: childEnv,
+        });
+
+        expect(command.status).toBe(0);
+        const oldLogin = await request(app).post('/api/v1/auth/login').send({ email, password: oldPassword });
+        const newLogin = await request(app).post('/api/v1/auth/login').send({ email, password: newPassword });
+        expect(oldLogin.status).toBe(401);
+        expect(newLogin.status).toBe(200);
+        expect(admin.id).toBeTruthy();
+    });
+
     it('refuses a weak admin reset password', async () => {
         const result = await resetAdminPassword(pool, 'ops@example.com', 'Admin12345!');
         expect(result).toEqual({ updated: false, reason: 'weak_password' });

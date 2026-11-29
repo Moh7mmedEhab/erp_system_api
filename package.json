@@ -13,6 +13,7 @@
     "start": "node src/server.js",
     "db:migrate": "node database/migrate.js",
     "db:seed": "node database/seed.js",
+    "db:deploy": "npm run db:migrate && npm run db:seed",
     "db:reset": "node database/migrate.js --reset",
     "admin:reset-password": "node database/admin-reset-password.js",
     "test": "vitest run",
