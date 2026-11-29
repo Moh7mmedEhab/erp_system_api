@@ -11,6 +11,7 @@ INSERT INTO permissions (key, description) VALUES
   ('roles:create',     'Create roles'),
   ('roles:update',     'Update roles and their permissions'),
   ('roles:delete',     'Delete roles'),
+  ('roles:assign',     'Assign roles to customer accounts'),
   ('employees:read',   'List and view employees'),
   ('employees:create', 'Create employees'),
   ('employees:update', 'Update employees'),

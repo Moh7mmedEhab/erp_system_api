@@ -234,7 +234,7 @@ describe('system role protection', () => {
     const unchanged = await findRoleByName(admin, 'admin');
     expect(unchanged.id).toBe(adminRole.id);
     const permissionsAfter = unchanged.permissions as string[];
-    expect(permissionsAfter.length).toBe(29);
+    expect(permissionsAfter.length).toBe(30);
   });
 
   it('still allows a system role description to be updated', async () => {

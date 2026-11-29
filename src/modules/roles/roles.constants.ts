@@ -13,6 +13,7 @@ export const PERMISSION_KEYS = [
   'roles:create',
   'roles:update',
   'roles:delete',
+  'roles:assign',
   'employees:read',
   'employees:create',
   'employees:update',

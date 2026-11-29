@@ -108,10 +108,20 @@ export async function listPermissions(): Promise<
   return rows.map((row) => ({ key: row.key, description: row.description }));
 }
 
-/** Used by the customers module when validating role assignments. */
-export async function assertRoleNamesExist(names: string[]): Promise<void> {
+export interface AssignableRole {
+  name: string;
+  permissions: string[];
+}
+
+/**
+ * Used by the customers module when validating role assignments. Returns the
+ * resolved roles (with their permissions) so callers can also enforce that an
+ * actor never grants more authority than they hold.
+ */
+export async function assertRoleNamesExist(names: string[]): Promise<AssignableRole[]> {
   const roles = await roleRepository.findRolesByNames(names);
   const found = new Set(roles.map((role) => role.name));
   const missing = names.filter((name) => !found.has(name));
   if (missing.length > 0) throw rolesErrors.unknownRole(missing[0] ?? 'unknown');
+  return roles.map((role) => ({ name: role.name, permissions: role.permissions }));
 }

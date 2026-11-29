@@ -3,15 +3,42 @@ import { ApiError } from '../../utils/api-error.js';
 import { buildPaginationMeta, type PaginatedResult } from '../../utils/http.js';
 import { hashPassword } from '../../utils/password.js';
 import { toPublicCustomer } from '../../utils/serializers.js';
-import { assertRoleNamesExist } from '../roles/roles.service.js';
+import { assertRoleNamesExist, type AssignableRole } from '../roles/roles.service.js';
+import type { AuthContext } from '../auth/auth.types.js';
+import type { PermissionKey } from '../roles/roles.constants.js';
 import * as customerRepository from './customers.repositories.js';
 import { customersErrors } from './customers.errors.js';
 import type { PublicCustomer } from './customers.types.js';
 import type { ListCustomersQuery } from './customers.validation.js';
 import type { CreateCustomerInput, UpdateProfileInput, UpdateCustomerInput } from './customers.validation.js';
 
-export async function createCustomer(input: CreateCustomerInput): Promise<PublicCustomer> {
-  await assertRoleNamesExist(input.roles);
+/**
+ * Role changes are a privileged operation: an actor either administers the
+ * system or holds the explicit `roles:assign` permission, and can never grant a
+ * role that carries permissions the actor does not have (no privilege
+ * escalation through a custom role).
+ */
+function assertCanAssignRoles(actor: AuthContext, roles: AssignableRole[]): void {
+  if (roles.length === 0) return;
+
+  if (actor.roles.includes('admin')) return;
+  if (!actor.permissions.has('roles:assign')) throw customersErrors.cannotAssignRoles();
+
+  for (const role of roles) {
+    const excessive = role.permissions.some(
+      (permission) => !actor.permissions.has(permission as PermissionKey),
+    );
+    if (excessive) throw customersErrors.roleExceedsActorPermissions(role.name);
+  }
+}
+
+export async function createCustomer(
+  actor: AuthContext,
+  input: CreateCustomerInput,
+): Promise<PublicCustomer> {
+  const roles = await assertRoleNamesExist(input.roles);
+  assertCanAssignRoles(actor, roles);
+
   const passwordHash = await hashPassword(input.password);
 
   return withTransaction(async (client) => {
@@ -56,15 +83,16 @@ export async function getCustomer(id: string): Promise<PublicCustomer> {
 }
 
 export async function updateCustomer(
-  actorId: string,
+  actor: AuthContext,
   targetId: string,
   input: UpdateCustomerInput,
 ): Promise<PublicCustomer> {
-  if (actorId === targetId && (input.roles !== undefined || input.status !== undefined)) {
+  if (actor.customerId === targetId && (input.roles !== undefined || input.status !== undefined)) {
     throw customersErrors.cannotChangeOwnPrivileges();
   }
   if (input.roles !== undefined) {
-    await assertRoleNamesExist(input.roles);
+    const roles = await assertRoleNamesExist(input.roles);
+    assertCanAssignRoles(actor, roles);
   }
 
   return withTransaction(async (client) => {

@@ -53,14 +53,15 @@ export const getOne: RequestHandler = asyncHandler(async (req, res) => {
 });
 
 export const create: RequestHandler = asyncHandler(async (req, res) => {
-  const user = await customersService.createCustomer(req.body as CreateCustomerInput);
+  const auth = requireAuthContext(req);
+  const user = await customersService.createCustomer(auth, req.body as CreateCustomerInput);
   sendSuccess(res, user, 201);
 });
 
 export const update: RequestHandler = asyncHandler(async (req, res) => {
   const auth = requireAuthContext(req);
   const user = await customersService.updateCustomer(
-    auth.customerId,
+    auth,
     req.params.id as string,
     req.body as UpdateCustomerInput,
   );

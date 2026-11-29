@@ -108,7 +108,10 @@ describe('customer administration authorization', () => {
     const role = await admin.agent
       .post('/api/v1/roles')
       .set('x-csrf-token', admin.csrfToken)
-      .send({ name: 'user-admin', permissions: ['customers:read', 'customers:update', 'customers:delete'] });
+      .send({
+        name: 'user-admin',
+        permissions: ['customers:read', 'customers:update', 'customers:delete', 'roles:assign'],
+      });
     expect(role.status).toBe(201);
 
     const operator = await adminCreateCustomer(admin, { roles: ['user-admin'] });
@@ -121,6 +124,73 @@ describe('customer administration authorization', () => {
 
     expect(demote.status).toBe(409);
     expect(demote.body.error.message).toMatch(/without an administrator/i);
+  });
+
+  it("requires roles:assign to change another account's roles", async () => {
+    const admin = await createAdminSession();
+    const role = await admin.agent
+      .post('/api/v1/roles')
+      .set('x-csrf-token', admin.csrfToken)
+      .send({
+        name: 'customer-editor',
+        permissions: ['customers:read', 'customers:create', 'customers:update'],
+      });
+    expect(role.status).toBe(201);
+
+    const target = await adminCreateCustomer(admin, { roles: ['customer'] });
+    const editor = await adminCreateCustomer(admin, { roles: ['customer-editor'] });
+    const editorSession = await loginAs(editor.email, editor.password);
+
+    const update = await editorSession.agent
+      .patch(`/api/v1/customers/${target.id}`)
+      .set('x-csrf-token', editorSession.csrfToken)
+      .send({ roles: ['customer'] });
+    expect(update.status).toBe(403);
+    expect(update.body.error.message).toMatch(/roles:assign/i);
+
+    const create = await editorSession.agent
+      .post('/api/v1/customers')
+      .set('x-csrf-token', editorSession.csrfToken)
+      .send({ name: 'Minted', email: uniqueEmail('minted'), password: DEFAULT_PASSWORD });
+    expect(create.status).toBe(403);
+    expect(create.body.error.message).toMatch(/roles:assign/i);
+  });
+
+  it('prevents granting a role with permissions the caller does not hold', async () => {
+    const admin = await createAdminSession();
+    const role = await admin.agent
+      .post('/api/v1/roles')
+      .set('x-csrf-token', admin.csrfToken)
+      .send({
+        name: 'limited-assigner',
+        permissions: ['customers:read', 'customers:create', 'customers:update', 'roles:assign'],
+      });
+    expect(role.status).toBe(201);
+
+    const target = await adminCreateCustomer(admin, { roles: ['customer'] });
+    const assigner = await adminCreateCustomer(admin, { roles: ['limited-assigner'] });
+    const assignerSession = await loginAs(assigner.email, assigner.password);
+
+    const escalate = await assignerSession.agent
+      .patch(`/api/v1/customers/${target.id}`)
+      .set('x-csrf-token', assignerSession.csrfToken)
+      .send({ roles: ['admin'] });
+    expect(escalate.status).toBe(403);
+    expect(escalate.body.error.message).toMatch(/permissions you do not have/i);
+
+    // `staff` also carries permissions the assigner does not hold.
+    const staff = await assignerSession.agent
+      .patch(`/api/v1/customers/${target.id}`)
+      .set('x-csrf-token', assignerSession.csrfToken)
+      .send({ roles: ['staff'] });
+    expect(staff.status).toBe(403);
+
+    // A role with no permissions is within the assigner's authority.
+    const allowed = await assignerSession.agent
+      .patch(`/api/v1/customers/${target.id}`)
+      .set('x-csrf-token', assignerSession.csrfToken)
+      .send({ roles: ['customer'] });
+    expect(allowed.status).toBe(200);
   });
 });
 
@@ -221,7 +291,8 @@ describe('role-based access control', () => {
     const keys = (response.body.data as Array<{ key: string }>).map((p) => p.key);
     expect(keys).toContain('customers:read');
     expect(keys).toContain('bills:delete');
-    expect(keys.length).toBe(29);
+    expect(keys).toContain('roles:assign');
+    expect(keys.length).toBe(30);
   });
 
   it('rejects unknown permission keys when creating a role', async () => {
