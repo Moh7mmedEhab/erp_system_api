@@ -25,7 +25,7 @@ function restoreEnv(key, value) {
 const ORIGINAL_PASSWORD = 'ExistingPassword1';
 const NEW_PASSWORD = 'NewStrongPassword1';
 describe('bootstrap administrator seed', () => {
-    it('keeps an existing administrator password hash when re-seeded', async () => {
+    it('overwrites an existing administrator password hash when re-seeded', async () => {
         const email = 'existing-admin@example.com';
         const passwordHash = await hashPassword(ORIGINAL_PASSWORD);
         const { rows } = await pool.query(`INSERT INTO customers (name, email, password_hash, status, email_verified_at)
@@ -52,16 +52,24 @@ describe('bootstrap administrator seed', () => {
             restoreEnv('SEED_ADMIN_PASSWORD', previous.password);
             restoreEnv('SEED_ADMIN_NAME', previous.name);
         }
-        const result = await pool.query('SELECT password_hash, status FROM customers WHERE id = $1', [customerId]);
+        const result = await pool.query('SELECT name, password_hash, status, email_verified_at FROM customers WHERE id = $1', [
+            customerId,
+        ]);
         const updated = result.rows[0];
+        expect(updated?.name).toBe('Renamed Admin');
         expect(updated?.status).toBe('active');
-        expect(await verifyPassword(ORIGINAL_PASSWORD, updated?.password_hash ?? '')).toBe(true);
-        expect(await verifyPassword(NEW_PASSWORD, updated?.password_hash ?? '')).toBe(false);
+        expect(updated?.email_verified_at).toBeTruthy();
+        expect(await verifyPassword(NEW_PASSWORD, updated?.password_hash ?? '')).toBe(true);
+        expect(await verifyPassword(ORIGINAL_PASSWORD, updated?.password_hash ?? '')).toBe(false);
         const roles = await pool.query(`SELECT r.name
        FROM customer_roles ur
        JOIN roles r ON r.id = ur.role_id
        WHERE ur.customer_id = $1`, [customerId]);
         expect(roles.rows.map((row) => row.name)).toContain('admin');
+        const newLogin = await request(app).post('/api/v1/auth/login').send({ email, password: NEW_PASSWORD });
+        const oldLogin = await request(app).post('/api/v1/auth/login').send({ email, password: ORIGINAL_PASSWORD });
+        expect(newLogin.status).toBe(200);
+        expect(oldLogin.status).toBe(401);
     });
 
     it('creates a verified admin that can log in with the configured seed password', async () => {

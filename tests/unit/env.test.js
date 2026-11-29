@@ -9,12 +9,15 @@ const productionBase = {
     CORS_ORIGINS: 'https://erp.example.com,https://erp.vercel.app',
 };
 describe('production email delivery', () => {
-    it.each(['disabled', 'console'])('rejects EMAIL_DELIVERY=%s in production', (mode) => {
-        const result = envSchema.safeParse({ ...productionBase, EMAIL_DELIVERY: mode });
+    it('rejects EMAIL_DELIVERY=console in production', () => {
+        const result = envSchema.safeParse({ ...productionBase, EMAIL_DELIVERY: 'console' });
         expect(result.success).toBe(false);
         if (!result.success) {
             expect(result.error.issues.map((issue) => issue.path.join('.'))).toContain('EMAIL_DELIVERY');
         }
+    });
+    it('allows EMAIL_DELIVERY=disabled in production', () => {
+        expect(envSchema.safeParse({ ...productionBase, EMAIL_DELIVERY: 'disabled' }).success).toBe(true);
     });
     it('accepts SMTP delivery with a configured host', () => {
         expect(envSchema.safeParse(productionBase).success).toBe(true);

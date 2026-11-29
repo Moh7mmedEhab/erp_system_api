@@ -100,11 +100,11 @@ export const envSchema = z
             message: 'SESSION_SECRET must be replaced in production',
         });
     }
-    if (value.NODE_ENV === 'production' && value.EMAIL_DELIVERY !== 'smtp') {
+    if (value.NODE_ENV === 'production' && value.EMAIL_DELIVERY === 'console') {
         ctx.addIssue({
             code: 'custom',
             path: ['EMAIL_DELIVERY'],
-            message: 'EMAIL_DELIVERY must be "smtp" in production',
+            message: 'EMAIL_DELIVERY="console" is not allowed in production: it writes verification and reset links to the logs',
         });
     }
     if (value.NODE_ENV === 'production' && value.CORS_ORIGINS.length === 0) {
@@ -143,6 +143,11 @@ function loadEnv() {
         // Fail fast, and never print the offending values themselves.
         console.error(`Invalid environment configuration:\n${details}`);
         process.exit(1);
+    }
+    if (parsed.data.NODE_ENV === 'production' && parsed.data.EMAIL_DELIVERY === 'disabled') {
+        // Booting without a mail provider is allowed, but never silent.
+        console.warn('EMAIL_DELIVERY=disabled in production: verification and password-reset emails will not be delivered ' +
+            '(attempts are logged without the token).');
     }
     return parsed.data;
 }
