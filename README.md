@@ -173,6 +173,10 @@ Error envelope:
 
 Authenticated mutations require the CSRF token returned by `POST /auth/login` (or `GET /auth/csrf`) in the `x-csrf-token` header.
 
+Unauthenticated requests to known protected routes return `401`; requests to
+unknown `/api/v1` paths return `404`. This route-existence distinction is
+accepted as low risk.
+
 ---
 
 ## Project documentation
