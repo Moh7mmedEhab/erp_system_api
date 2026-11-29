@@ -18,6 +18,41 @@ export async function findAccountById(id) {
     const { rows } = await pool.query(`${ACCOUNT_SELECT} WHERE u.id = $1 GROUP BY u.id`, [id]);
     return rows[0] ?? null;
 }
+export async function getAdminAccountStatus(email) {
+    if (typeof email !== 'string' || !email.trim()) {
+        const { rows } = await pool.query(`SELECT EXISTS (
+          SELECT 1
+          FROM customer_roles cr
+          JOIN roles r ON r.id = cr.role_id
+          WHERE r.name = 'admin'
+        ) AS exists`);
+        return { exists: rows[0]?.exists === true, configuredEmail: false };
+    }
+    const normalizedEmail = email.trim().toLowerCase();
+    const { rows } = await pool.query(`SELECT c.status = 'active' AS active,
+           c.email_verified_at IS NOT NULL AS email_verified,
+           c.email = lower(c.email) AS email_normalized,
+           EXISTS (
+             SELECT 1 FROM customer_roles cr
+             JOIN roles r ON r.id = cr.role_id
+             WHERE cr.customer_id = c.id AND r.name = 'admin'
+           ) AS has_admin_role
+     FROM customers c
+     WHERE lower(c.email) = $1
+     ORDER BY has_admin_role DESC, email_normalized DESC
+     LIMIT 1`, [normalizedEmail]);
+    const row = rows[0];
+    if (!row)
+        return { exists: false, configuredEmail: true };
+    return {
+        exists: true,
+        configuredEmail: true,
+        active: row.active === true,
+        emailVerified: row.email_verified === true,
+        emailNormalized: row.email_normalized === true,
+        hasAdminRole: row.has_admin_role === true,
+    };
+}
 export async function createAccount(input) {
     const { rows } = await pool.query(`INSERT INTO customers (name, email, password_hash, status)
      VALUES ($1, $2, $3, 'pending')

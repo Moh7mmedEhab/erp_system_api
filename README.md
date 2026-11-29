@@ -142,6 +142,12 @@ Vercel before deploying:
 Authentication rate-limit counters are stored in PostgreSQL and shared between
 Vercel instances. The API currently applies rate limits to authentication routes.
 
+For a one-off administrator password reset, set `ADMIN_RESET_EMAIL` (or
+`SEED_ADMIN_EMAIL`) and `ADMIN_RESET_PASSWORD` in a trusted operator environment,
+then run `npm run admin:reset-password`. The command accepts only an existing
+admin account, applies the password policy, and revokes that account's sessions;
+the normal seed continues to preserve existing password hashes.
+
 Vercel uploads are written under `/tmp`, which is writable but temporary and
 local to a function instance. Profile images therefore do not persist reliably
 or work as durable public assets on Vercel; use external object storage for

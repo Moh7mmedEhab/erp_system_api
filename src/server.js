@@ -2,9 +2,18 @@ import app from './app.js';
 import { env } from './config/env.js';
 import { checkDatabaseConnection, closePool } from './config/db.js';
 import { logger } from './utils/logger.js';
+import { getAdminAccountStatus } from './modules/auth/auth.repositories.js';
 async function main() {
     await checkDatabaseConnection();
     logger.info('database_connected');
+    try {
+        logger.info('admin_account_status', await getAdminAccountStatus(env.SEED_ADMIN_EMAIL));
+    }
+    catch (error) {
+        logger.warn('admin_account_status_unavailable', {
+            message: error instanceof Error ? error.message : 'unknown database error',
+        });
+    }
     const server = app.listen(env.PORT, () => {
         logger.info('server_started', { port: env.PORT, env: env.NODE_ENV });
     });
