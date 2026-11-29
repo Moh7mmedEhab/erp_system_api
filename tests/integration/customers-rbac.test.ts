@@ -13,6 +13,10 @@ import {
 } from '../setup/helpers.js';
 import { resetTestDatabase } from '../setup/test-database.js';
 import { pool } from '../../src/config/db.js';
+import { ApiError } from '../../src/utils/api-error.js';
+import * as customersService from '../../src/modules/customers/customers.service.js';
+import type { AuthContext } from '../../src/modules/auth/auth.types.js';
+import type { PermissionKey } from '../../src/modules/roles/roles.constants.js';
 
 beforeAll(async () => {
   await resetTestDatabase();
@@ -191,6 +195,92 @@ describe('customer administration authorization', () => {
       .set('x-csrf-token', assignerSession.csrfToken)
       .send({ roles: ['customer'] });
     expect(allowed.status).toBe(200);
+  });
+});
+
+function adminContext(customer: { id: string; email: string }): AuthContext {
+  return {
+    customerId: customer.id,
+    email: customer.email,
+    status: 'active',
+    roles: ['admin'],
+    permissions: new Set<PermissionKey>(),
+  };
+}
+
+/** Waits until the given number of backend sessions are blocked on a lock. */
+async function waitForLockWaiters(expected: number): Promise<void> {
+  const deadline = Date.now() + 5_000;
+  while (Date.now() < deadline) {
+    const { rows } = await pool.query<{ count: number }>(
+      `SELECT count(*)::int AS count
+       FROM pg_stat_activity
+       WHERE datname = current_database() AND wait_event_type = 'Lock'`,
+    );
+    if ((rows[0]?.count ?? 0) >= expected) return;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error(`Timed out waiting for ${expected} lock waiters`);
+}
+
+describe('last administrator concurrency', () => {
+  it('allows exactly one of two concurrent demotions and keeps an administrator', async () => {
+    const first = await createTestCustomer({ role: 'admin' });
+    const second = await createTestCustomer({ role: 'admin' });
+
+    // These two are the only administrators for the duration of the race.
+    await pool.query(
+      `DELETE FROM customer_roles
+       WHERE role_id = (SELECT id FROM roles WHERE name = 'admin')
+         AND customer_id NOT IN ($1, $2)`,
+      [first.id, second.id],
+    );
+
+    // Hold the role rows so both demotions finish their last-admin read before
+    // either can write. This forces the interleaving the advisory lock guards
+    // against instead of relying on scheduler timing.
+    const blocker = await pool.connect();
+    try {
+      await blocker.query('BEGIN');
+      await blocker.query(
+        `SELECT 1 FROM customer_roles
+         WHERE customer_id = ANY($1::uuid[])
+         FOR UPDATE`,
+        [[first.id, second.id]],
+      );
+
+      const firstDemotion = customersService.updateCustomer(adminContext(first), second.id, {
+        roles: ['customer'],
+      });
+      const secondDemotion = customersService.updateCustomer(adminContext(second), first.id, {
+        roles: ['customer'],
+      });
+
+      await waitForLockWaiters(2);
+      await blocker.query('COMMIT');
+
+      const results = await Promise.allSettled([firstDemotion, secondDemotion]);
+      const fulfilled = results.filter((result) => result.status === 'fulfilled');
+      const rejected = results.filter(
+        (result): result is PromiseRejectedResult => result.status === 'rejected',
+      );
+      expect(fulfilled).toHaveLength(1);
+      expect(rejected).toHaveLength(1);
+
+      const reason = rejected[0]?.reason;
+      expect(reason).toBeInstanceOf(ApiError);
+      expect((reason as ApiError).statusCode).toBe(409);
+    } finally {
+      blocker.release();
+    }
+
+    const { rows } = await pool.query<{ count: number }>(
+      `SELECT count(DISTINCT ur.customer_id)::int AS count
+       FROM customer_roles ur
+       JOIN roles r ON r.id = ur.role_id
+       WHERE r.name = 'admin'`,
+    );
+    expect(rows[0]?.count).toBe(1);
   });
 });
 

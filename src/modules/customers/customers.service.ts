@@ -96,6 +96,12 @@ export async function updateCustomer(
   }
 
   return withTransaction(async (client) => {
+    // Serialize every role change so two concurrent demotions cannot both see
+    // another administrator and leave the system without one.
+    if (input.roles !== undefined) {
+      await customerRepository.lockAdminGuard(client);
+    }
+
     const existing = await customerRepository.findCustomerById(client, targetId);
     if (!existing) throw customersErrors.notFound(targetId);
 
@@ -132,6 +138,8 @@ export async function deleteCustomer(actorId: string, targetId: string): Promise
   if (actorId === targetId) throw customersErrors.cannotDeleteSelf();
 
   await withTransaction(async (client) => {
+    await customerRepository.lockAdminGuard(client);
+
     const existing = await customerRepository.findCustomerById(client, targetId);
     if (!existing) throw customersErrors.notFound(targetId);
 

@@ -149,6 +149,15 @@ export async function deleteCustomer(db: Queryable, id: string): Promise<boolean
   return (result.rowCount ?? 0) > 0;
 }
 
+/**
+ * Transaction-scoped advisory lock around the last-administrator invariant.
+ * Every role change and account deletion takes the same fixed key, so the
+ * count-then-write sequence is serialized across concurrent requests.
+ */
+export async function lockAdminGuard(db: Queryable): Promise<void> {
+  await db.query(`SELECT pg_advisory_xact_lock(hashtext('erp:last-admin-guard'))`);
+}
+
 export async function countOtherAdmins(db: Queryable, customerId: string): Promise<number> {
   const { rows } = await db.query<{ count: number }>(
     `SELECT count(DISTINCT ur.customer_id)::int AS count
