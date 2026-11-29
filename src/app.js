@@ -21,6 +21,8 @@ import { productsRouter } from './modules/products/products.routes.js';
 import { servicesRouter } from './modules/services/services.routes.js';
 import { billsRouter } from './modules/bills/bills.routes.js';
 const app = express();
+const ALLOWED_HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD'];
+const allowedHttpMethods = new Set(ALLOWED_HTTP_METHODS);
 app.disable('x-powered-by');
 app.set('trust proxy', env.TRUST_PROXY);
 app.use('/api', (_req, res, next) => {
@@ -39,12 +41,23 @@ app.use(cors({
         callback(null, false);
     },
     credentials: true,
-    methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
+    methods: ALLOWED_HTTP_METHODS,
     allowedHeaders: ['Content-Type', 'Authorization', 'x-csrf-token'],
     exposedHeaders: ['x-request-id', 'Retry-After', 'X-RateLimit-Limit', 'X-RateLimit-Remaining'],
     maxAge: 600,
 }));
 app.use(requestLogger());
+app.use((req, res, next) => {
+    if (allowedHttpMethods.has(req.method)) {
+        next();
+        return;
+    }
+    res.setHeader('Allow', ALLOWED_HTTP_METHODS.join(', '));
+    res.status(405).json({
+        success: false,
+        error: { code: 'METHOD_NOT_ALLOWED', message: 'HTTP method is not allowed' },
+    });
+});
 app.use(cookieParser());
 app.use(express.json({ limit: '100kb' }));
 app.use(express.urlencoded({ extended: false, limit: '100kb' }));
