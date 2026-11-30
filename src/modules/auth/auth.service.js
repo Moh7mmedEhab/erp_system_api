@@ -146,15 +146,19 @@ export async function verifyResetToken(token) {
     };
 }
 export async function resetPassword(token, newPassword) {
-    const customerId = await authRepository.consumePasswordResetToken(hashOpaqueToken(token));
-    if (!customerId)
+    const tokenHash = hashOpaqueToken(token);
+    const record = await authRepository.findValidPasswordResetToken(tokenHash);
+    if (!record)
         throw authErrors.invalidResetToken();
-    const account = await authRepository.findAccountById(customerId);
+    const account = await authRepository.findAccountById(record.customerId);
     if (!account || account.status === 'disabled')
         throw authErrors.invalidResetToken();
     if (await verifyPassword(newPassword, account.password_hash)) {
         throw authErrors.passwordReused();
     }
+    const customerId = await authRepository.consumePasswordResetToken(tokenHash);
+    if (!customerId)
+        throw authErrors.invalidResetToken();
     const passwordHash = await hashPassword(newPassword);
     await authRepository.updatePasswordHash(customerId, passwordHash);
     await authRepository.invalidatePasswordResetTokens(customerId);

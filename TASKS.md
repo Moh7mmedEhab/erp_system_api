@@ -6,6 +6,14 @@ move finished work to the completed log instead of deleting it.
 
 ## Active reservations
 
+### TASK-20261130-0713-prod-input-validation-fuzzing
+- Owner/tool: OpenCode
+- Goal: Live black-box input-validation fuzzing (malformed JSON, type juggling, 50KB payloads, unicode/null-byte/emoji, content-type confusion) against production `/api/v1/auth/login` and `/api/v1/auth/signup`, no destructive actions, <100 requests; write findings to `docs/audit/prod-test-opencode.md`.
+- Scope: `docs/audit/prod-test-opencode.md`, `TASKS.md`
+- Started: 2026-11-30T07:13:22Z
+- Status: IN PROGRESS
+- Notes: Read-only against live production; synthetic invalid data only; no code changes; no real credentials.
+
 ### TASK-20261130-0800-deep-security-hardening
 - Owner/tool: Claude Code (services & repos), OpenCode (validation & migrations), Codex (QA & test execution)
 - Goal: Fix advanced security findings (privilege escalation via updateCustomer with rank checks, email verification reset on email change, session invalidation, TRUST_PROXY default security, login rate limiting by email/IP, sensitive salary compensation permission gating, public /health info disclosure, and forgot-password rate limiting).
@@ -53,6 +61,15 @@ move finished work to the completed log instead of deleting it.
 ```
 
 ## Completed work
+
+### TASK-20261130-0712-auth-live-blackbox-report
+- Owner/tool: Codex
+- Goal: Run the requested bounded production auth-flow checks and record captured HTTP evidence.
+- Scope: `TASKS.md`, `docs/audit/prod-test-codex.md`
+- Started: 2026-11-30T07:12Z
+- Completed: 2026-11-30T07:15Z
+- Result: Made 7 scoped requests. Unauthenticated `/auth/logout`, `/auth/change-password`, and `/auth/me` returned 401. Four auth requests returned 503 with `Request protection is temporarily unavailable`; per instruction they were not retried. The forgot-password existing/non-existing comparison and the blocked token behaviors remain unverified. No account was created or changed.
+- Checks: Captured responses with `curl`; `git diff --check` passed.
 
 ### TASK-20261130-0038-test-verify-and-doc-sync
 - Owner/tool: OpenCode (DeepSeek V4.1 Flash Free)

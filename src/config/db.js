@@ -14,8 +14,15 @@ pg.types.setTypeParser(NUMERIC_OID, (value) => value);
 // DATE columns stay as 'YYYY-MM-DD' strings: converting them to Date would
 // introduce timezone drift for calendar dates.
 pg.types.setTypeParser(DATE_OID, (value) => value);
+const connectionString = resolveDatabaseUrl();
+const isLocalDb = /@(localhost|127\.0\.0\.1|postgres)(:|\/|$)/i.test(connectionString);
+const hasExplicitSslMode = /[?&]sslmode=/i.test(connectionString);
+
 export const pool = new Pool({
-    connectionString: resolveDatabaseUrl(),
+    connectionString,
+    ...(env.NODE_ENV === 'production' && !isLocalDb && !hasExplicitSslMode
+        ? { ssl: { rejectUnauthorized: true } }
+        : {}),
     max: env.NODE_ENV === 'test' ? 5 : 20,
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 5_000,
