@@ -2,13 +2,14 @@ import { z } from 'zod';
 import { dec } from './money.js';
 import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from './pagination.js';
 import { passwordExceedsBcryptLimit } from './password.js';
+import { hasPasswordSymbol, isCompromisedPassword } from './password-policy.js';
 /**
  * Shared password policy. Used by signup, reset, change-password and
  * administrator-created accounts so the rule can never drift between flows.
  */
 export const passwordSchema = z
     .string()
-    .min(8, 'Password must be at least 8 characters')
+    .min(12, 'Password must be at least 12 characters')
     .max(128, 'Password must be at most 128 characters')
     .refine((value) => !passwordExceedsBcryptLimit(value), {
     message: 'Password must be at most 72 bytes',
@@ -19,7 +20,11 @@ export const passwordSchema = z
     .refine((value) => /[A-Z]/.test(value), {
     message: 'Password must contain an uppercase letter',
 })
-    .refine((value) => /[0-9]/.test(value), { message: 'Password must contain a digit' });
+    .refine((value) => /[0-9]/.test(value), { message: 'Password must contain a digit' })
+    .refine(hasPasswordSymbol, { message: 'Password must contain a symbol' })
+    .refine((value) => !isCompromisedPassword(value), {
+    message: 'Choose a password that is not commonly compromised',
+});
 export const uuidSchema = z.string().uuid('Must be a valid UUID');
 export const emailSchema = z
     .string()
@@ -72,7 +77,9 @@ function decimalString(label, options) {
 }
 /** Money: NUMERIC(14,2). Always handled as a string end to end. */
 export const moneySchema = (label = 'Amount') => decimalString(label, { maxDecimalPlaces: 2, allowZero: false, maxIntegerDigits: 12 });
-export const nonNegativeMoneySchema = (label = 'Amount') => decimalString(label, { maxDecimalPlaces: 2, allowZero: true, maxIntegerDigits: 14 });
+export const nonNegativeMoneySchema = (label = 'Amount') => decimalString(label, { maxDecimalPlaces: 2, allowZero: true, maxIntegerDigits: 12 });
+/** Non-negative money for NUMERIC(16,2) totals and discounts. */
+export const wideNonNegativeMoneySchema = (label = 'Amount') => decimalString(label, { maxDecimalPlaces: 2, allowZero: true, maxIntegerDigits: 14 });
 /** Quantity: NUMERIC(12,3). */
 export const quantitySchema = (label = 'Quantity') => decimalString(label, { maxDecimalPlaces: 3, allowZero: false, maxIntegerDigits: 9 });
 export const taxRateSchema = z

@@ -47,7 +47,34 @@ export function toPublicBill(row, items) {
  *  - product_name and unit_price are snapshotted from the product when omitted
  *  - line_total is always computed server-side
  */
-async function resolveItems(items) {
+function resolveSingleItem(item, product, billCurrency) {
+    if (item.product_id && !product) {
+        throw billsErrors.unknownProduct(item.product_id);
+    }
+    if (product && !product.is_active) {
+        throw billsErrors.inactiveProduct(product.name);
+    }
+    if (product && product.currency !== billCurrency) {
+        throw billsErrors.currencyMismatch(product.currency, billCurrency);
+    }
+    const unitPrice = item.unit_price ?? product?.unit_price;
+    if (unitPrice === undefined) {
+        throw billsErrors.unknownProduct(item.product_id ?? 'unknown');
+    }
+    const productName = item.product_name ?? product?.name;
+    if (!productName) {
+        throw billsErrors.unknownProduct(item.product_id ?? 'unknown');
+    }
+    return {
+        productId: product?.id ?? null,
+        productName,
+        quantity: item.quantity,
+        unitPrice,
+        lineTotal: toMoneyString(multiplyMoney(item.quantity, unitPrice)),
+    };
+}
+
+async function resolveItems(items, billCurrency) {
     const productIds = [
         ...new Set(items
             .map((item) => item.product_id)
@@ -57,31 +84,11 @@ async function resolveItems(items) {
     const productsById = new Map(products.map((product) => [product.id, product]));
     return items.map((item) => {
         const product = item.product_id ? productsById.get(item.product_id) : undefined;
-        if (item.product_id && !product) {
-            throw billsErrors.unknownProduct(item.product_id);
-        }
-        if (product && !product.is_active) {
-            throw billsErrors.inactiveProduct(product.name);
-        }
-        const unitPrice = item.unit_price ?? product?.unit_price;
-        if (unitPrice === undefined) {
-            throw billsErrors.unknownProduct(item.product_id ?? 'unknown');
-        }
-        const productName = item.product_name ?? product?.name;
-        if (!productName) {
-            throw billsErrors.unknownProduct(item.product_id ?? 'unknown');
-        }
-        return {
-            productId: product?.id ?? null,
-            productName,
-            quantity: item.quantity,
-            unitPrice,
-            lineTotal: toMoneyString(multiplyMoney(item.quantity, unitPrice)),
-        };
+        return resolveSingleItem(item, product, billCurrency);
     });
 }
 async function computeBill(input) {
-    const items = await resolveItems(input.items);
+    const items = await resolveItems(input.items, input.currency);
     const totals = calculateBillTotals({
         items: items.map((item) => ({ quantity: item.quantity, unitPrice: item.unitPrice })),
         taxRate: input.tax_rate,

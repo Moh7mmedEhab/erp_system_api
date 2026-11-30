@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { currencySchema, isoDateSchema, nonNegativeMoneySchema, paginationQuerySchema, quantitySchema, taxRateSchema, trimmedText, uuidSchema, } from '../../utils/validation-schemas.js';
+import { currencySchema, isoDateSchema, nonNegativeMoneySchema, paginationQuerySchema, quantitySchema, taxRateSchema, trimmedText, uuidSchema, wideNonNegativeMoneySchema, } from '../../utils/validation-schemas.js';
 import { BILL_SORT_KEYS, BILL_STATUSES, BILL_TYPES, MAX_BILL_ITEMS, } from './bills.constants.js';
 const billItemSchema = z
     .object({
@@ -21,7 +21,7 @@ export const billPayloadSchema = z
     due_date: isoDateSchema.optional(),
     currency: currencySchema.default('EGP'),
     tax_rate: taxRateSchema.default('0'),
-    discount_amount: nonNegativeMoneySchema('Discount').default('0'),
+    discount_amount: wideNonNegativeMoneySchema('Discount').default('0'),
     notes: z.string().trim().max(2000).optional(),
     items: z.array(billItemSchema).min(1).max(MAX_BILL_ITEMS),
 })

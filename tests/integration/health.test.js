@@ -1,26 +1,75 @@
-import { afterAll, describe, expect, it } from 'vitest';
-import request from 'supertest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import request, { Test } from 'supertest';
 import { app, closeDatabase } from '../setup/helpers.js';
+import { resetTestDatabase } from '../setup/test-database.js';
+beforeAll(async () => {
+    // This file exercises the session store, so the schema must exist even when
+    // the file runs first (or alone).
+    await resetTestDatabase();
+});
 afterAll(async () => {
     await closeDatabase();
 });
 describe('health check', () => {
-    it('reports liveness and database connectivity', async () => {
+    it('reports liveness and active database connectivity', async () => {
         const response = await request(app).get('/health');
         expect(response.status).toBe(200);
-        expect(response.body).toEqual({
-            success: true,
-            data: { status: 'ok', database: 'up' },
-        });
+        expect(response.body.success).toBe(true);
+        expect(response.body.data.status).toBe('ok');
+        expect(response.body.data.database).toBe('connected');
+        expect(typeof response.body.data.uptime).toBe('number');
+    });
+});
+describe('API response security', () => {
+    it('marks API responses as non-cacheable', async () => {
+        const response = await request(app).get('/api/v1/auth/me');
+
+        expect(response.status).toBe(401);
+        expect(response.headers['cache-control']).toBe('no-store');
+    });
+    it('returns 405 for unsupported HTTP methods', async () => {
+        const response = await new Test(app, 'PROPFIND', '/api/v1/auth/me');
+
+        expect(response.status).toBe(405);
+        expect(response.headers.allow).toContain('OPTIONS');
+        expect(response.body.error.code).toBe('METHOD_NOT_ALLOWED');
+    });
+    it('rejects disallowed CORS origins without turning them into server errors', async () => {
+        const response = await request(app)
+            .get('/api/v1/auth/me')
+            .set('Origin', 'https://untrusted.example');
+
+        expect(response.status).toBe(401);
+        expect(response.headers['access-control-allow-origin']).toBeUndefined();
+        expect(response.headers['cache-control']).toBe('no-store');
+    });
+    it('allows an exactly configured CORS origin', async () => {
+        const response = await request(app)
+            .get('/api/v1/auth/me')
+            .set('Origin', 'http://localhost:3000');
+
+        expect(response.status).toBe(401);
+        expect(response.headers['access-control-allow-origin']).toBe('http://localhost:3000');
+        expect(response.headers['access-control-allow-credentials']).toBe('true');
+    });
+    it('answers a disallowed origin preflight without CORS permission or a server error', async () => {
+        const response = await request(app)
+            .options('/api/v1/auth/login')
+            .set('Origin', 'https://untrusted.example')
+            .set('Access-Control-Request-Method', 'POST');
+
+        expect(response.status).toBe(204);
+        expect(response.headers['access-control-allow-origin']).toBeUndefined();
+        expect(response.headers['cache-control']).toBe('no-store');
     });
 });
 describe('unknown routes', () => {
-    it('returns the error envelope for an unknown API route', async () => {
+    it('does not reveal API routes to unauthenticated callers', async () => {
         const response = await request(app).get('/api/v1/does-not-exist');
-        expect(response.status).toBe(404);
+        expect(response.status).toBe(401);
         expect(response.body.success).toBe(false);
-        expect(response.body.error.code).toBe('NOT_FOUND');
-        expect(response.body.error.message).toBe('Route GET /api/v1/does-not-exist not found');
+        expect(response.body.error.code).toBe('UNAUTHENTICATED');
+        expect(response.body.error.message).toBe('Authentication required');
     });
     it('returns 404 outside the API prefix', async () => {
         const response = await request(app).post('/nope');

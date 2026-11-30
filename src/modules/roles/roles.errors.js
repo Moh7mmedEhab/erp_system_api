@@ -6,4 +6,5 @@ export const rolesErrors = {
     roleInUse: (name, customerCount) => ApiError.conflict(`Role "${name}" is assigned to ${customerCount} customer(s); reassign them before deleting it`),
     unknownRole: (name) => ApiError.badRequest(`Role "${name}" does not exist`),
     unknownPermission: (key) => ApiError.badRequest(`Permission "${key}" does not exist`),
+    excessivePermissions: () => ApiError.forbidden('You cannot grant permissions you do not hold'),
 };

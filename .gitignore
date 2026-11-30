@@ -22,3 +22,5 @@ uploads/profile-images/*
 *.md
 !API_ENDPOINTS.md
 !README.md
+!AGENTS.md
+!TASKS.md

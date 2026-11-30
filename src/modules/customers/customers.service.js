@@ -67,6 +67,16 @@ export async function getCustomer(id) {
         throw customersErrors.notFound(id);
     return toPublicCustomer(row);
 }
+async function validateAdminGuard(client, targetId, existing, newRoles) {
+    if (newRoles !== undefined) {
+        await customerRepository.lockAdminGuard(client);
+        if (existing.roles.includes('admin') && !newRoles.includes('admin')) {
+            const otherAdmins = await customerRepository.countOtherAdmins(client, targetId);
+            if (otherAdmins === 0) throw customersErrors.lastAdmin();
+        }
+    }
+}
+
 export async function updateCustomer(actor, targetId, input) {
     if (actor.customerId === targetId && (input.roles !== undefined || input.status !== undefined)) {
         throw customersErrors.cannotChangeOwnPrivileges();
@@ -76,24 +86,12 @@ export async function updateCustomer(actor, targetId, input) {
         assertCanAssignRoles(actor, roles);
     }
     return withTransaction(async (client) => {
-        // Serialize every role change so two concurrent demotions cannot both see
-        // another administrator and leave the system without one.
-        if (input.roles !== undefined) {
-            await customerRepository.lockAdminGuard(client);
-        }
         const existing = await customerRepository.findCustomerById(client, targetId);
-        if (!existing)
-            throw customersErrors.notFound(targetId);
-        if (input.roles !== undefined && existing.roles.includes('admin') && !input.roles.includes('admin')) {
-            const otherAdmins = await customerRepository.countOtherAdmins(client, targetId);
-            if (otherAdmins === 0)
-                throw customersErrors.lastAdmin();
-        }
+        if (!existing) throw customersErrors.notFound(targetId);
+        await validateAdminGuard(client, targetId, existing, input.roles);
         const assignments = [];
-        if (input.name !== undefined)
-            assignments.push({ column: 'name', value: input.name });
-        if (input.email !== undefined)
-            assignments.push({ column: 'email', value: input.email });
+        if (input.name !== undefined) assignments.push({ column: 'name', value: input.name });
+        if (input.email !== undefined) assignments.push({ column: 'email', value: input.email });
         if (input.status !== undefined) {
             assignments.push({ column: 'status', value: input.status });
             if (input.status !== 'active') {
@@ -108,8 +106,7 @@ export async function updateCustomer(actor, targetId, input) {
             await customerRepository.replaceCustomerRoles(client, targetId, input.roles);
         }
         const row = await customerRepository.findCustomerById(client, targetId);
-        if (!row)
-            throw customersErrors.notFound(targetId);
+        if (!row) throw customersErrors.notFound(targetId);
         return toPublicCustomer(row);
     });
 }

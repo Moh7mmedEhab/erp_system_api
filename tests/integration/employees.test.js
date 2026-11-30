@@ -61,6 +61,19 @@ describe('employees CRUD', () => {
         const paths = response.body.error.details.map((d) => d.path);
         expect(paths).toEqual(expect.arrayContaining(['name', 'phone', 'email', 'salary', 'contract_since']));
     });
+    it('rejects salaries beyond NUMERIC(14,2) during field validation', async () => {
+        const admin = await createAdminSession();
+        const response = await admin.agent
+            .post('/api/v1/employees')
+            .set('x-csrf-token', admin.csrfToken)
+            .send(employeePayload({ salary: '1000000000000.00' }));
+
+        expect(response.status).toBe(400);
+        expect(response.body.error.code).toBe('VALIDATION_ERROR');
+        expect(response.body.error.details).toEqual(
+            expect.arrayContaining([expect.objectContaining({ path: 'salary' })]),
+        );
+    });
     it('rejects a duplicate email with 409', async () => {
         const admin = await createAdminSession();
         const { payload } = await createEmployee(admin);
@@ -104,6 +117,17 @@ describe('employees CRUD', () => {
             .send({ salary: '9750.25', name: 'Promoted Person' });
         expect(response.status).toBe(200);
         expect(response.body.data).toMatchObject({ salary: '9750.25', name: 'Promoted Person' });
+
+        const excessiveSalary = await admin.agent
+            .patch(`/api/v1/employees/${created.id}`)
+            .set('x-csrf-token', admin.csrfToken)
+            .send({ salary: '1000000000000.00' });
+        expect.soft(excessiveSalary.status).toBe(400);
+        expect.soft(excessiveSalary.body.error.details).toEqual(
+            expect.arrayContaining([expect.objectContaining({ path: 'salary' })]),
+        );
+        const current = await admin.agent.get(`/api/v1/employees/${created.id}`);
+        expect.soft(current.body.data.salary).toBe('9750.25');
     });
     it('rejects an empty update payload', async () => {
         const admin = await createAdminSession();

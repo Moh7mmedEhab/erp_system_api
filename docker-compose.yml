@@ -1,0 +1,50 @@
+services:
+  api:
+    build: .
+    ports:
+      - "4000:4000"
+    environment:
+      - NODE_ENV=development
+      - PORT=4000
+      - DATABASE_URL=postgres://postgres:postgres@db:5432/erp_db
+      - SESSION_SECRET=change-me-development-session-secret-min-32-chars
+      - CORS_ORIGIN=http://localhost:3000
+      - EMAIL_DELIVERY=console
+      - SEED_ADMIN_EMAIL=admin@erp.local
+      - SEED_ADMIN_PASSWORD=Admin12345!
+      - SEED_ADMIN_NAME=System Administrator
+    # Apply migrations and idempotent seeds before starting the API against an
+    # empty database volume.
+    command: >
+      sh -c "node database/migrate.js &&
+             node database/seed.js &&
+             node src/server.js"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:4000/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+    restart: unless-stopped
+
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: erp_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d erp_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres_data:

@@ -7,7 +7,7 @@ export { app };
 export function uniqueEmail(prefix = 'user') {
     return `${prefix}-${randomUUID()}@example.com`;
 }
-export const DEFAULT_PASSWORD = 'Str0ngPassword';
+export const DEFAULT_PASSWORD = 'Str0ngPassword!';
 export async function createTestCustomer(options = {}) {
     const email = (options.email ?? uniqueEmail()).toLowerCase();
     const password = options.password ?? DEFAULT_PASSWORD;

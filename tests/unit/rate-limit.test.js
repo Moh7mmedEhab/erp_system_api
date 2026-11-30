@@ -50,4 +50,38 @@ describe('rate limiter', () => {
         expect(second.mock.calls[0]?.[0]).toBeInstanceOf(ApiError);
         expect(other).toHaveBeenCalledWith();
     });
+    it('shares the configured counter across limiter instances', async () => {
+        let hits = 0;
+        const store = {
+            async consume() {
+                hits += 1;
+                return { hits, resetAt: Date.now() + 60_000 };
+            },
+        };
+        const options = { windowMs: 60_000, max: 1, keyPrefix: 'shared', store };
+        const firstLimiter = createRateLimiter(options);
+        const secondLimiter = createRateLimiter(options);
+        const req = { ip: '203.0.113.20' };
+        const res = fakeResponse();
+        const call = (limiter) => new Promise((resolve) => {
+            limiter(req, res, (error) => resolve(error));
+        });
+
+        await expect(call(firstLimiter)).resolves.toBeUndefined();
+        await expect(call(secondLimiter)).resolves.toMatchObject({ statusCode: 429 });
+    });
+    it('fails closed when the shared counter store is unavailable', async () => {
+        const limiter = createRateLimiter({
+            windowMs: 60_000,
+            max: 1,
+            keyPrefix: 'shared',
+            store: { consume: async () => { throw new Error('database unavailable'); } },
+        });
+        const next = vi.fn();
+
+        limiter({ ip: '203.0.113.21' }, fakeResponse(), next);
+        await vi.waitFor(() => expect(next).toHaveBeenCalledOnce());
+
+        expect(next.mock.calls[0]?.[0]).toMatchObject({ statusCode: 503 });
+    });
 });

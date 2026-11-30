@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
-import { app, closeDatabase, createAdminSession, createStaffSession, createTestCustomer, loginAs, } from '../setup/helpers.js';
+import { DEFAULT_PASSWORD, app, closeDatabase, createAdminSession, createStaffSession, createTestCustomer, loginAs, uniqueEmail, } from '../setup/helpers.js';
 import { resetTestDatabase } from '../setup/test-database.js';
+import { PERMISSION_KEYS } from '../../src/modules/roles/roles.constants.js';
 beforeAll(async () => {
     await resetTestDatabase();
 });
@@ -89,6 +90,55 @@ describe('role updates', () => {
         expect(after.status).toBe(200);
         const me = await session.agent.get('/api/v1/auth/me');
         expect(me.body.data.permissions).toContain('employees:read');
+    });
+    it('prevents a role editor from granting itself permissions it does not hold', async () => {
+        const admin = await createAdminSession();
+        const role = await createRole(admin, {
+            name: 'limited-role-editor',
+            permissions: ['roles:read', 'roles:update'],
+        });
+        const user = await createTestCustomer({ role: role.name });
+        const editor = await loginAs(user.email, user.password);
+
+        const escalation = await editor.agent
+            .patch(`/api/v1/roles/${role.id}`)
+            .set('x-csrf-token', editor.csrfToken)
+            .send({ permissions: PERMISSION_KEYS });
+
+        expect.soft(escalation.status).toBe(403);
+        expect.soft(escalation.body.error.code).toBe('FORBIDDEN');
+
+        const currentAccount = await editor.agent.get('/api/v1/auth/me');
+        expect.soft(currentAccount.body.data.permissions).not.toContain('customers:create');
+
+        const attemptedAdmin = await editor.agent
+            .post('/api/v1/customers')
+            .set('x-csrf-token', editor.csrfToken)
+            .send({
+                name: 'Escalated Administrator',
+                email: uniqueEmail('escalated-admin'),
+                password: DEFAULT_PASSWORD,
+                status: 'active',
+                roles: ['admin'],
+            });
+        expect.soft(attemptedAdmin.status).toBe(403);
+    });
+    it('prevents role creators from granting permissions they do not hold', async () => {
+        const admin = await createAdminSession();
+        const role = await createRole(admin, {
+            name: 'limited-role-creator',
+            permissions: ['roles:read', 'roles:create'],
+        });
+        const user = await createTestCustomer({ role: role.name });
+        const creator = await loginAs(user.email, user.password);
+
+        const response = await creator.agent
+            .post('/api/v1/roles')
+            .set('x-csrf-token', creator.csrfToken)
+            .send({ name: 'grant-too-much', permissions: ['customers:delete'] });
+
+        expect(response.status).toBe(403);
+        expect(response.body.error.code).toBe('FORBIDDEN');
     });
     it('renames a role and clears its description', async () => {
         const admin = await createAdminSession();

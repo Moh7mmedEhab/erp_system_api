@@ -6,5 +6,8 @@ export const billsErrors = {
     invalidTransition: (from, to) => ApiError.conflict(`Cannot change bill status from "${from}" to "${to}"`),
     unknownProduct: (id) => ApiError.badRequest(`Product ${id} does not exist`),
     inactiveProduct: (name) => ApiError.badRequest(`Product "${name}" is inactive and cannot be billed`),
+    currencyMismatch: (productCurrency, billCurrency) => ApiError.badRequest(
+        `Product currency ${productCurrency} does not match bill currency ${billCurrency}`,
+    ),
     discountTooLarge: () => ApiError.badRequest('Discount cannot exceed subtotal plus tax'),
 };

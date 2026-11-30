@@ -392,3 +392,17 @@ CREATE INDEX IF NOT EXISTS services_is_active_idx ON services (is_active);
 DROP TRIGGER IF EXISTS services_set_updated_at ON services;
 CREATE TRIGGER services_set_updated_at BEFORE UPDATE ON services
   FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+-- >>> 004_rate_limit_buckets.sql
+
+-- Shared auth rate-limit counters for horizontally scaled/serverless instances.
+CREATE TABLE IF NOT EXISTS rate_limit_buckets (
+  bucket_hash       text NOT NULL CHECK (bucket_hash ~ '^[a-f0-9]{64}$'),
+  window_started_at timestamptz NOT NULL,
+  hits              integer NOT NULL CHECK (hits > 0),
+  expires_at        timestamptz NOT NULL,
+  PRIMARY KEY (bucket_hash, window_started_at)
+);
+
+CREATE INDEX IF NOT EXISTS rate_limit_buckets_expires_at_idx
+  ON rate_limit_buckets (expires_at);

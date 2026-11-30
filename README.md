@@ -31,6 +31,9 @@ It covers authentication, role-based access control, customer accounts, employee
 - Soft-deleted financial notes that remain in the database for audit.
 - Multi-line bills with server-calculated totals, product snapshots and explicit status transitions.
 - Services catalog split into `maintenance` and `other` services.
+- **OpenAPI 3.0 Specification:** Complete API contract in `docs/openapi.yaml`.
+- **Docker & Compose:** Ready-to-run container environment via `docker-compose up`.
+- **GitHub Actions CI:** Automated testing and syntax checks in `.github/workflows/ci.yml`.
 
 > Statistics, analytics and reporting are intentionally **not implemented**. See `PROJECT_PROGRESS.md`.
 
@@ -68,8 +71,9 @@ SEED_ADMIN_PASSWORD=<a strong password>
 > **Production:** the app refuses to start with sample secrets. Replace
 > `SESSION_SECRET`, use `EMAIL_DELIVERY=smtp` with `SMTP_HOST`, and replace the
 > sample `SEED_ADMIN_EMAIL`/`SEED_ADMIN_PASSWORD` (the password must be at least
-> 12 characters). Re-running `npm run db:seed` never overwrites the password
-> hash of an administrator that already exists.
+> 12 characters and meet the password policy). Each intentional run of
+> `npm run db:seed` resets the bootstrap admin's name and password hash to the
+> configured `SEED_ADMIN_NAME` and `SEED_ADMIN_PASSWORD` values.
 
 Create both databases:
 
@@ -117,6 +121,7 @@ Health check: `GET http://localhost:4000/health`
 Integration tests run against a **real PostgreSQL database** rebuilt from the migrations and seeds.
 
 - `TEST_DATABASE_URL` is required and its database name **must contain `test`**; otherwise the suite refuses to reset it.
+- The suite also refuses to reset a **non-local** test database. If you intentionally point `TEST_DATABASE_URL` at an isolated remote test database, set `ALLOW_REMOTE_TEST_DATABASE_RESET=true` for that run.
 - The test setup sets `NODE_ENV=test`, low bcrypt rounds, a high auth rate-limit and `EMAIL_DELIVERY=disabled` before any application module loads.
 - The suite runs serially (`fileParallelism: false`) because each file resets the shared schema.
 
@@ -134,9 +139,21 @@ Vercel before deploying:
 
 - `DATABASE_URL` for a PostgreSQL service reachable from Vercel.
 - `SESSION_SECRET` with at least 32 random characters.
-- `CORS_ORIGINS` as a comma-separated list of the deployed frontend origins.
+- `FRONTEND_URL` set to the deployed frontend origin (HTTPS, no path).
+- `CORS_ORIGIN` for the exact frontend origin, or `CORS_ORIGINS` as a comma-separated list. The configured frontend origin and Vercel's `VERCEL_URL` / `VERCEL_PROJECT_PRODUCTION_URL` are also allowed as exact origins.
+- `TRUST_PROXY=1` when running behind Vercel's proxy. Production defaults to one trusted proxy when the variable is unset.
+- Run `npm run db:migrate` against the production database before deploying. This creates the PostgreSQL session and shared rate-limit tables.
 - `EMAIL_DELIVERY=smtp`, `SMTP_HOST`, and any required SMTP credentials.
 - `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` for a new database bootstrap.
+
+`npm run db:seed` sets the configured bootstrap administrator's name and
+password on every run. Run it intentionally with the desired credentials when
+resetting an existing bootstrap account.
+
+After changing production environment variables in Vercel, redeploy so the
+functions pick up the new values. The bootstrap admin credentials do not
+repair an existing account automatically; verify the production database and
+reset that account through an authorized operator if needed.
 
 Vercel uploads are written under `/tmp`, which is writable but temporary and
 local to a function instance. Profile images therefore do not persist reliably

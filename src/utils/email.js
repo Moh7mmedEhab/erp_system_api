@@ -1,5 +1,6 @@
 import nodemailer, {} from 'nodemailer';
 import { env, isProduction, isTest } from '../config/env.js';
+import { renderVerificationEmail } from '../modules/auth/emails/verification-email.js';
 import { logger } from './logger.js';
 let transporter = null;
 /**
@@ -28,13 +29,25 @@ function getTransporter() {
     });
     return transporter;
 }
-async function deliver(to, subject, text) {
+async function deliver(to, subject, text, html) {
     if (env.EMAIL_DELIVERY === 'smtp') {
-        await getTransporter().sendMail({ from: env.EMAIL_FROM, to, subject, text });
+        await getTransporter().sendMail({
+            from: env.EMAIL_FROM,
+            to,
+            subject,
+            text,
+            ...(html ? { html } : {}),
+            // Transactional message, not a bulk send. Suppress out-of-office
+            // replies without advertising a List-Unsubscribe header.
+            headers: {
+                'Auto-Submitted': 'auto-generated',
+                'X-Auto-Response-Suppress': 'All',
+            },
+        });
         return;
     }
     if (isTest) {
-        capturedEmails.push({ to, subject, text });
+        capturedEmails.push({ to, subject, text, html });
         return;
     }
     if (!isProduction) {
@@ -47,9 +60,29 @@ async function deliver(to, subject, text) {
     // the secret link, and do not pretend delivery succeeded.
     logger.warn('email_delivery_not_configured', { to, subject });
 }
-export async function sendVerificationEmail(to, token) {
+export async function sendVerificationEmail(recipient, token) {
+    // Accept the older `sendVerificationEmail(email, token)` shape as well, so
+    // callers that do not have the customer's name still get the design.
+    const account = typeof recipient === 'string'
+        ? { name: '', email: recipient }
+        : (recipient ?? {});
+    if (typeof account.email !== 'string' || account.email.length === 0) {
+        throw new Error('sendVerificationEmail requires a recipient email address');
+    }
     const link = `${env.FRONTEND_ORIGIN}/verify-email?token=${encodeURIComponent(token)}`;
-    await deliver(to, 'Verify your ERP account', `Confirm your email address within ${env.EMAIL_VERIFICATION_TTL_MINUTES} minutes:\n${link}\n`);
+    const { subject, html, text } = renderVerificationEmail({
+        name: account.name,
+        email: account.email,
+        verifyUrl: link,
+        ttlMinutes: env.EMAIL_VERIFICATION_TTL_MINUTES,
+        brandName: env.EMAIL_BRAND_NAME,
+        brandMark: env.EMAIL_BRAND_MARK,
+        brandSuffix: env.EMAIL_BRAND_SUFFIX,
+        supportEmail: env.EMAIL_SUPPORT_ADDRESS,
+        companyName: env.EMAIL_COMPANY_NAME,
+        companyAddress: env.EMAIL_COMPANY_ADDRESS,
+    });
+    await deliver(account.email, subject, text, html);
 }
 export async function sendPasswordResetEmail(to, token) {
     const link = `${env.FRONTEND_ORIGIN}/reset-password?token=${encodeURIComponent(token)}`;

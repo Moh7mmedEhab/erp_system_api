@@ -66,6 +66,29 @@ describe('products catalog', () => {
         expect(response.status).toBe(400);
         expect(response.body.error.code).toBe('VALIDATION_ERROR');
     });
+    it('accepts the largest price that fits NUMERIC(14,2)', async () => {
+        const admin = await createAdminSession();
+        const response = await admin.agent
+            .post('/api/v1/products')
+            .set('x-csrf-token', admin.csrfToken)
+            .send(productPayload({ unit_price: '999999999999.99' }));
+
+        expect(response.status).toBe(201);
+        expect(response.body.data.unitPrice).toBe('999999999999.99');
+    });
+    it('rejects prices that exceed the database numeric precision at field validation', async () => {
+        const admin = await createAdminSession();
+        const response = await admin.agent
+            .post('/api/v1/products')
+            .set('x-csrf-token', admin.csrfToken)
+            .send(productPayload({ unit_price: '1000000000000.00' }));
+
+        expect(response.status).toBe(400);
+        expect(response.body.error.code).toBe('VALIDATION_ERROR');
+        expect(response.body.error.details).toEqual(
+            expect.arrayContaining([expect.objectContaining({ path: 'unit_price' })]),
+        );
+    });
     it('filters by active flag and SKU', async () => {
         const admin = await createAdminSession();
         const { id, payload } = await createProduct(admin);
@@ -82,15 +105,32 @@ describe('products catalog', () => {
     });
     it('gets, updates and deletes a product', async () => {
         const admin = await createAdminSession();
-        const { id } = await createProduct(admin);
+        const { id, payload } = await createProduct(admin);
         const found = await admin.agent.get(`/api/v1/products/${id}`);
         expect(found.status).toBe(200);
+        expect(found.body.data).toMatchObject({
+            id,
+            name: payload.name,
+            sku: payload.sku.toUpperCase(),
+            unitPrice: payload.unit_price,
+            currency: payload.currency,
+        });
         const updated = await admin.agent
             .patch(`/api/v1/products/${id}`)
             .set('x-csrf-token', admin.csrfToken)
             .send({ unit_price: '300.00', description: null });
         expect(updated.status).toBe(200);
         expect(updated.body.data).toMatchObject({ unitPrice: '300.00', description: null });
+        const excessivePrice = await admin.agent
+            .patch(`/api/v1/products/${id}`)
+            .set('x-csrf-token', admin.csrfToken)
+            .send({ unit_price: '1000000000000.00' });
+        expect.soft(excessivePrice.status).toBe(400);
+        expect.soft(excessivePrice.body.error.details).toEqual(
+            expect.arrayContaining([expect.objectContaining({ path: 'unit_price' })]),
+        );
+        const unchanged = await admin.agent.get(`/api/v1/products/${id}`);
+        expect.soft(unchanged.body.data.unitPrice).toBe('300.00');
         const deleted = await admin.agent
             .delete(`/api/v1/products/${id}`)
             .set('x-csrf-token', admin.csrfToken);

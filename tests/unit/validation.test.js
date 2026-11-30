@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { emailSchema, isoDateSchema, moneySchema, nonNegativeMoneySchema, passwordSchema, quantitySchema, taxRateSchema, uuidSchema, } from '../../src/utils/validation-schemas.js';
+import { emailSchema, isoDateSchema, moneySchema, nonNegativeMoneySchema, passwordSchema, quantitySchema, taxRateSchema, uuidSchema, wideNonNegativeMoneySchema, } from '../../src/utils/validation-schemas.js';
 describe('money validation', () => {
     it('accepts positive decimals with up to 2 places', () => {
         expect(moneySchema().parse('1500.00')).toBe('1500.00');
@@ -16,6 +16,11 @@ describe('money validation', () => {
     it('allows zero for non-negative amounts', () => {
         expect(nonNegativeMoneySchema().parse('0')).toBe('0');
         expect(nonNegativeMoneySchema().safeParse('-0.01').success).toBe(false);
+    });
+    it('matches the precision of narrow and wide numeric columns', () => {
+        expect(nonNegativeMoneySchema().safeParse('999999999999.99').success).toBe(true);
+        expect(nonNegativeMoneySchema().safeParse('1000000000000.00').success).toBe(false);
+        expect(wideNonNegativeMoneySchema().safeParse('99999999999999.99').success).toBe(true);
     });
     it('validates quantities with 3 decimal places', () => {
         expect(quantitySchema().parse('1.125')).toBe('1.125');
@@ -51,12 +56,14 @@ describe('identity validation', () => {
     });
 });
 describe('password policy', () => {
-    it('requires mixed case, a digit and 8+ characters', () => {
-        expect(passwordSchema.safeParse('Str0ngPassword').success).toBe(true);
+    it('requires 12+ characters, mixed case, a digit and a symbol', () => {
+        expect(passwordSchema.safeParse('Str0ngPassword!').success).toBe(true);
         expect(passwordSchema.safeParse('short1A').success).toBe(false);
         expect(passwordSchema.safeParse('alllowercase1').success).toBe(false);
         expect(passwordSchema.safeParse('ALLUPPERCASE1').success).toBe(false);
         expect(passwordSchema.safeParse('NoDigitsHere').success).toBe(false);
+        expect(passwordSchema.safeParse('NoSymbol12345').success).toBe(false);
+        expect(passwordSchema.safeParse('Password123!').success).toBe(false);
     });
     it('rejects passwords above the bcrypt byte limit', () => {
         expect(passwordSchema.safeParse(`A1${'a'.repeat(71)}`).success).toBe(false);

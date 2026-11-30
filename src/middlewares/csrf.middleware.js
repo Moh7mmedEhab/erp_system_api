@@ -10,6 +10,7 @@ const CSRF_EXEMPT_PATHS = new Set([
     '/api/v1/auth/signup',
     '/api/v1/auth/login',
     '/api/v1/auth/verify-email',
+    '/api/v1/auth/resend-verification',
     '/api/v1/auth/forgot-password',
     '/api/v1/auth/forgot-password/verify',
     '/api/v1/auth/reset-password',
@@ -27,8 +28,12 @@ export function csrfProtection() {
         }
         const sessionToken = req.session.csrfToken;
         if (!sessionToken) {
-            // No authenticated session: the authentication middleware will reject
-            // the request. Nothing to protect yet.
+            if (req.session.customerId) {
+                next(new ApiError(403, 'CSRF_FAILED', 'Missing CSRF token (x-csrf-token header)'));
+                return;
+            }
+            // Requests without an authenticated session continue to the route's
+            // authentication middleware and receive the usual 401 response.
             next();
             return;
         }

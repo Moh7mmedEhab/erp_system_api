@@ -171,6 +171,37 @@ describe('bill creation and totals', () => {
         expect(response.status).toBe(400);
         expect(response.body.error.message).toMatch(/inactive/i);
     });
+    it('rejects bill items whose product currency differs from the bill currency', async () => {
+        const admin = await createAdminSession();
+        const product = await createProduct(admin, { currency: 'USD' });
+        const response = await admin.agent
+            .post('/api/v1/bills')
+            .set('x-csrf-token', admin.csrfToken)
+            .send({
+                ...billPayload({ counterparty_name: 'Currency mismatch' }),
+                currency: 'EGP',
+                items: [{ product_id: product.id, quantity: '1' }],
+            });
+
+        expect(response.status).toBe(400);
+        expect(response.body.success).toBe(false);
+    });
+    it('rejects bill item prices beyond NUMERIC(14,2) during field validation', async () => {
+        const admin = await createAdminSession();
+        const response = await admin.agent
+            .post('/api/v1/bills')
+            .set('x-csrf-token', admin.csrfToken)
+            .send({
+                ...billPayload(),
+                items: [{ product_name: 'Out of range', quantity: '1', unit_price: '1000000000000.00' }],
+            });
+
+        expect(response.status).toBe(400);
+        expect(response.body.error.code).toBe('VALIDATION_ERROR');
+        expect(response.body.error.details).toEqual(
+            expect.arrayContaining([expect.objectContaining({ path: 'items.0.unit_price' })]),
+        );
+    });
     it('rejects a discount larger than subtotal plus tax', async () => {
         const admin = await createAdminSession();
         const response = await admin.agent
@@ -230,6 +261,45 @@ describe('bill lifecycle', () => {
             totalAmount: '237.00',
         });
         expect(response.body.data.items).toHaveLength(2);
+
+        const excessiveItemPrice = await admin.agent
+            .put(`/api/v1/bills/${bill.id}`)
+            .set('x-csrf-token', admin.csrfToken)
+            .send({
+                ...billPayload({ tax_rate: '0', discount_amount: '0' }),
+                items: [{ product_name: 'Out of range', quantity: '1', unit_price: '1000000000000.00' }],
+            });
+        expect.soft(excessiveItemPrice.status).toBe(400);
+        expect.soft(excessiveItemPrice.body.error.details).toEqual(
+            expect.arrayContaining([expect.objectContaining({ path: 'items.0.unit_price' })]),
+        );
+        const unchanged = await admin.agent.get(`/api/v1/bills/${bill.id}`);
+        expect.soft(unchanged.body.data.items).toHaveLength(2);
+        expect.soft(unchanged.body.data.subtotal).toBe('220.00');
+    });
+    it('does not replace a draft bill with items in a different currency', async () => {
+        const admin = await createAdminSession();
+        const originalProduct = await createProduct(admin);
+        const bill = await createBill(admin, {
+            ...billPayload({ tax_rate: '0', discount_amount: '0' }),
+            items: [{ product_id: originalProduct.id, quantity: '1' }],
+        });
+        const foreignProduct = await createProduct(admin, { currency: 'USD' });
+
+        const response = await admin.agent
+            .put(`/api/v1/bills/${bill.id}`)
+            .set('x-csrf-token', admin.csrfToken)
+            .send({
+                ...billPayload({ tax_rate: '0', discount_amount: '0' }),
+                currency: 'EGP',
+                items: [{ product_id: foreignProduct.id, quantity: '2' }],
+            });
+
+        expect.soft(response.status).toBe(400);
+        const current = await admin.agent.get(`/api/v1/bills/${bill.id}`);
+        expect.soft(current.status).toBe(200);
+        expect.soft(current.body.data.items).toHaveLength(1);
+        expect.soft(current.body.data.items[0].productId).toBe(originalProduct.id);
     });
     it('walks the allowed status transitions and rejects the rest', async () => {
         const admin = await createAdminSession();
@@ -309,7 +379,11 @@ describe('bill lifecycle', () => {
             .send({ status: 'draft' });
         expect(noop.status).toBe(200);
         expect(noop.body.data.status).toBe('draft');
-        expect(noop.body.data.items).toBeDefined();
+        expect(noop.body.data.items).toHaveLength(1);
+        expect(noop.body.data.items[0]).toMatchObject({
+            productName: 'Same status',
+            unitPrice: '60.00',
+        });
     });
     it('freezes issued bills against edits and deletes', async () => {
         const admin = await createAdminSession();

@@ -21,25 +21,30 @@ function toAuthenticatedAccount(row) {
 }
 export async function signup(input) {
     const email = input.email.toLowerCase();
-    const existing = await authRepository.findAccountByEmail(email);
-    if (existing) {
-        throw authErrors.emailAlreadyRegistered();
-    }
     const passwordHash = await hashPassword(input.password);
-    const customerId = await authRepository.createAccount({
-        name: input.name,
-        email,
-        passwordHash,
-    });
+    const existing = await authRepository.findAccountByEmail(email);
+    if (existing)
+        return;
+    let customerId;
+    try {
+        customerId = await authRepository.createAccount({
+            name: input.name,
+            email,
+            passwordHash,
+        });
+    }
+    catch (error) {
+        // Concurrent signup attempts for the same address receive the same
+        // public response as an already-existing account.
+        if (error?.code === '23505' && error?.constraint === 'customers_email_key')
+            return;
+        throw error;
+    }
     await authRepository.assignRoleByName(customerId, SELF_REGISTRATION_ROLE);
     const token = generateOpaqueToken();
     const expiresAt = new Date(Date.now() + env.EMAIL_VERIFICATION_TTL_MINUTES * 60_000);
     await authRepository.createVerificationToken(customerId, hashOpaqueToken(token), expiresAt);
-    await sendVerificationEmail(email, token);
-    const account = await authRepository.findAccountById(customerId);
-    if (!account)
-        throw new Error('Account disappeared after creation');
-    return { account: toPublicCustomer(account) };
+    await sendVerificationEmail({ name: input.name, email }, token);
 }
 export async function verifyEmail(token) {
     const customerId = await authRepository.consumeVerificationToken(hashOpaqueToken(token));
@@ -47,54 +52,59 @@ export async function verifyEmail(token) {
         throw authErrors.invalidVerificationToken();
     await authRepository.markEmailVerified(customerId);
 }
+/**
+ * Re-sends the verification email for an account that is still pending.
+ *
+ * Enumeration-safe by construction: unknown, already-active and disabled
+ * addresses all take the same silent path, so the response cannot be used to
+ * discover which addresses have accounts. Only a pending account is mailed, and
+ * issuing a new token invalidates every earlier one so a leaked link stops
+ * working the moment a replacement is requested.
+ */
+export async function resendVerificationEmail(emailInput) {
+    const email = emailInput.toLowerCase();
+    const account = await authRepository.findAccountByEmail(email);
+    if (!account || account.status !== 'pending') {
+        return { sent: false, reason: 'not_pending' };
+    }
+    await authRepository.invalidateVerificationTokens(account.id);
+    const token = generateOpaqueToken();
+    const expiresAt = new Date(Date.now() + env.EMAIL_VERIFICATION_TTL_MINUTES * 60_000);
+    await authRepository.createVerificationToken(account.id, hashOpaqueToken(token), expiresAt);
+    await sendVerificationEmail({ name: account.name, email: account.email }, token);
+    return { sent: true, reason: null };
+}
+async function auditFailedLogin(customerId, attemptedEmail, failureReason, context) {
+    await authRepository.insertLoginAudit({
+        customerId,
+        attemptedEmail,
+        success: false,
+        failureReason,
+        ip: context.ip,
+        userAgent: context.userAgent,
+    });
+}
+
 export async function login(input, context) {
     const email = input.email.toLowerCase();
     const account = await authRepository.findAccountByEmail(email);
     if (!account) {
         await equalizeTiming(input.password);
-        await authRepository.insertLoginAudit({
-            customerId: null,
-            attemptedEmail: email,
-            success: false,
-            failureReason: 'unknown_email',
-            ip: context.ip,
-            userAgent: context.userAgent,
-        });
+        await auditFailedLogin(null, email, 'unknown_email', context);
         throw authErrors.invalidCredentials();
     }
     const passwordMatches = await verifyPassword(input.password, account.password_hash);
     if (!passwordMatches) {
-        await authRepository.insertLoginAudit({
-            customerId: account.id,
-            attemptedEmail: email,
-            success: false,
-            failureReason: 'wrong_password',
-            ip: context.ip,
-            userAgent: context.userAgent,
-        });
+        await auditFailedLogin(account.id, email, 'wrong_password', context);
         throw authErrors.invalidCredentials();
     }
     if (account.status === 'pending') {
-        await authRepository.insertLoginAudit({
-            customerId: account.id,
-            attemptedEmail: email,
-            success: false,
-            failureReason: 'email_not_verified',
-            ip: context.ip,
-            userAgent: context.userAgent,
-        });
-        throw authErrors.emailNotVerified();
+        await auditFailedLogin(account.id, email, 'email_not_verified', context);
+        throw authErrors.invalidCredentials();
     }
     if (account.status === 'disabled') {
-        await authRepository.insertLoginAudit({
-            customerId: account.id,
-            attemptedEmail: email,
-            success: false,
-            failureReason: 'account_disabled',
-            ip: context.ip,
-            userAgent: context.userAgent,
-        });
-        throw authErrors.accountDisabled();
+        await auditFailedLogin(account.id, email, 'account_disabled', context);
+        throw authErrors.invalidCredentials();
     }
     await authRepository.insertLoginAudit({
         customerId: account.id,

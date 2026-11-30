@@ -15,6 +15,7 @@ process.env.TEST_DATABASE_URL ??=
 process.env.SESSION_SECRET ??= 'test-only-session-secret-that-is-long-enough-123456';
 process.env.BCRYPT_ROUNDS = '4';
 process.env.AUTH_RATE_LIMIT_MAX = '10000';
+process.env.SIGNUP_RATE_LIMIT_MAX = '10000';
 process.env.EMAIL_DELIVERY = 'disabled';
 process.env.UPLOAD_DIR = 'uploads/test-profile-images';
 process.env.MAX_IMAGE_SIZE_MB = '1';

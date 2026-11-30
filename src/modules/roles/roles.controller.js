@@ -1,5 +1,6 @@
 import { asyncHandler } from '../../utils/async-handler.js';
 import { sendNoContent, sendPaginated, sendSuccess } from '../../utils/http.js';
+import { requireAuthContext } from '../../middlewares/authentication.middleware.js';
 import * as rolesService from './roles.service.js';
 export const list = asyncHandler(async (req, res) => {
     const result = await rolesService.listRoles(req.query);
@@ -14,11 +15,11 @@ export const getOne = asyncHandler(async (req, res) => {
     sendSuccess(res, role);
 });
 export const create = asyncHandler(async (req, res) => {
-    const role = await rolesService.createRole(req.body);
+    const role = await rolesService.createRole(requireAuthContext(req), req.body);
     sendSuccess(res, role, 201);
 });
 export const update = asyncHandler(async (req, res) => {
-    const role = await rolesService.updateRole(req.params.id, req.body);
+    const role = await rolesService.updateRole(req.params.id, req.body, requireAuthContext(req));
     sendSuccess(res, role);
 });
 export const remove = asyncHandler(async (req, res) => {

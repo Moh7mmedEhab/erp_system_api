@@ -24,6 +24,13 @@ async function assertPermissionsExist(keys) {
         throw rolesErrors.unknownPermission(missing[0] ?? 'unknown');
     }
 }
+function assertActorCanGrant(actor, permissions) {
+    if (actor.roles.includes('admin'))
+        return;
+    if (permissions.some((permission) => !actor.permissions.has(permission))) {
+        throw rolesErrors.excessivePermissions();
+    }
+}
 export async function listRoles(query) {
     const { rows, total } = await roleRepository.listRoles(query);
     return {
@@ -37,7 +44,8 @@ export async function getRole(id) {
         throw rolesErrors.notFound(id);
     return toPublicRole(role);
 }
-export async function createRole(input) {
+export async function createRole(actor, input) {
+    assertActorCanGrant(actor, input.permissions);
     await assertPermissionsExist(input.permissions);
     return withTransaction(async (client) => {
         const roleId = await roleRepository.insertRole(client, input.name, input.description ?? null);
@@ -48,7 +56,10 @@ export async function createRole(input) {
         return toPublicRole(role);
     });
 }
-export async function updateRole(id, input) {
+export async function updateRole(id, input, actor) {
+    if (input.permissions !== undefined) {
+        assertActorCanGrant(actor, input.permissions);
+    }
     if (input.permissions)
         await assertPermissionsExist(input.permissions);
     return withTransaction(async (client) => {

@@ -68,7 +68,7 @@ Every list endpoint accepts:
 1. `POST /auth/login` sets the `erp.sid` cookie and returns `csrf_token`.
 2. Send the cookie on every request.
 3. Send `x-csrf-token: <csrf_token>` on every `POST`/`PUT`/`PATCH`/`DELETE` to an authenticated route (including `logout` and `change-password`).
-4. Public credential/verification endpoints are exempt: `signup`, `login`, `verify-email`, `forgot-password`, `forgot-password/verify`, `reset-password`.
+4. Public credential/verification endpoints are exempt: `signup`, `login`, `verify-email`, `resend-verification`, `forgot-password`, `forgot-password/verify`, `reset-password`.
 
 Sessions are stored server-side in PostgreSQL; the raw session id is never stored (only its SHA-256 hash).
 
@@ -80,6 +80,7 @@ Sessions are stored server-side in PostgreSQL; the raw session id is never store
 | --- | --- | --- | --- | --- |
 | POST | `/auth/signup` | — | yes | Create a `pending` account with the `customer` role |
 | POST | `/auth/verify-email` | — | yes | Activate an account with a single-use token |
+| POST | `/auth/resend-verification` | — | yes | Send a new verification link to a pending account |
 | POST | `/auth/login` | — | yes | Authenticate and start a session |
 | POST | `/auth/logout` | session + CSRF | — | Destroy the session |
 | GET | `/auth/me` | session | — | Current account with effective permissions |
@@ -93,17 +94,32 @@ Sessions are stored server-side in PostgreSQL; the raw session id is never store
 ### `POST /auth/signup`
 
 ```json
-{ "name": "Jane Doe", "email": "jane@example.com", "password": "Str0ngPassword" }
+{ "name": "Jane Doe", "email": "jane@example.com", "password": "Str0ngPassword!" }
 ```
 
-`201` → `{ "customer": { ... }, "dev_verification_token": "..." }`
+`202` → `{ "message": "If signup is available, verification instructions will be sent." }`
 
-`dev_verification_token` is only present outside production when email delivery is not configured.
+Signup responses are identical for new and already-registered addresses. Verification links are delivered out of band and are never returned by the API.
+Passwords must be at least 12 characters and include upper and lowercase letters, a digit, and a symbol. Common compromised password patterns are rejected.
+
+### `POST /auth/resend-verification`
+
+```json
+{ "email": "jane@example.com" }
+```
+
+`200` → `{ "message": "If that address is waiting for verification, a new link has been sent." }`
+
+- Only a `pending` account receives mail. Unknown, `active` and `disabled` addresses take the same silent path and get the **same** `200` body, so the endpoint cannot be used to enumerate accounts.
+- Issuing a link invalidates every earlier verification token for that account: the previous link stops working immediately.
+- The new token uses `EMAIL_VERIFICATION_TTL_MINUTES` (default 60 minutes) and is single-use, like the signup token.
+- Rate limited twice: `AUTH_RATE_LIMIT_MAX` per `AUTH_RATE_LIMIT_WINDOW_MINUTES` per IP, **and** one message per address per minute regardless of IP, so the endpoint cannot be used to flood a third party's inbox. The second limit answers `429` with `Retry-After` and `X-RateLimit-*` headers. In production the counters are stored in PostgreSQL, so the limits survive restarts and are shared by every instance.
+- Exempt from CSRF: a pending account cannot hold a session yet.
 
 ### `POST /auth/login`
 
 ```json
-{ "email": "jane@example.com", "password": "Str0ngPassword" }
+{ "email": "jane@example.com", "password": "Str0ngPassword!" }
 ```
 
 `200` → `{ "customer": { ..., "permissions": [] }, "csrf_token": "..." }`
@@ -136,7 +152,7 @@ Account administration. Self-service routes are always available to the authenti
 {
   "name": "Jane Doe",
   "email": "jane@example.com",
-  "password": "Str0ngPassword",
+  "password": "Str0ngPassword!",
   "status": "active",
   "employee_id": null,
   "roles": ["customer"]
@@ -378,4 +394,4 @@ Sort keys: `bill_number`, `issue_date`, `total_amount`, `created_at`, `updated_a
 
 | Method | Path | Description |
 | --- | --- | --- |
-| GET | `/health` | Liveness + database connectivity (mounted at the server root, not under `/api/v1`) |
+| GET | `/health` | Liveness only; does not query or expose database status (mounted at the server root, not under `/api/v1`) |

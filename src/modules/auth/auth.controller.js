@@ -7,15 +7,26 @@ import { destroySession, regenerateSession, saveSession } from './auth.session.j
 import { SESSION_COOKIE_NAME } from './auth.constants.js';
 export const signup = asyncHandler(async (req, res) => {
     const input = req.body;
-    const result = await authService.signup(input);
+    await authService.signup(input);
     // Verification tokens are delivered out of band (SMTP or the server log) and
     // are never part of an HTTP response.
-    sendSuccess(res, { customer: result.account }, 201);
+    sendSuccess(res, {
+        message: 'If signup is available, verification instructions will be sent.',
+    }, 202);
 });
 export const verifyEmail = asyncHandler(async (req, res) => {
     const { token } = req.body;
     await authService.verifyEmail(token);
     sendSuccess(res, { verified: true });
+});
+export const resendVerification = asyncHandler(async (req, res) => {
+    const { email } = req.body;
+    await authService.resendVerificationEmail(email);
+    // Identical response for pending, verified, disabled and unknown addresses
+    // (no account enumeration).
+    sendSuccess(res, {
+        message: 'If that address is waiting for verification, a new link has been sent.',
+    });
 });
 export const login = asyncHandler(async (req, res) => {
     const input = req.body;

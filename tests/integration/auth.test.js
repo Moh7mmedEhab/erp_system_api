@@ -1,9 +1,11 @@
+import { createHash } from 'node:crypto';
 import { readdirSync } from 'node:fs';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import { DEFAULT_PASSWORD, app, closeDatabase, createTestCustomer, loginAs, uniqueEmail, } from '../setup/helpers.js';
 import { resetTestDatabase } from '../setup/test-database.js';
 import { pool } from '../../src/config/db.js';
+import { PostgresRateLimitStore } from '../../src/middlewares/postgres-rate-limit-store.js';
 import { hashOpaqueToken } from '../../src/utils/tokens.js';
 import { removeStoredImage, uploadDirectory } from '../../src/middlewares/upload.middleware.js';
 import { clearCapturedEmails, getLastCapturedEmail } from '../../src/utils/email.js';
@@ -35,7 +37,7 @@ async function signup(overrides = {}) {
 }
 async function signupAndVerify() {
     const { response, email } = await signup();
-    expect(response.status).toBe(201);
+    expect(response.status).toBe(202);
     const token = tokenFromLatestEmail();
     const verified = await request(app)
         .post('/api/v1/auth/verify-email')
@@ -52,32 +54,31 @@ function extractSessionId(setCookieHeader) {
     return withoutPrefix.split('.')[0] ?? '';
 }
 describe('POST /auth/signup', () => {
-    it('creates a pending account with the non-privileged "user" role', async () => {
+    it('accepts signup without disclosing account details in the response', async () => {
         const { response } = await signup({ name: 'New Person' });
-        expect(response.status).toBe(201);
+        expect(response.status).toBe(202);
         expect(response.body.success).toBe(true);
-        expect(response.body.data.customer).toMatchObject({
-            name: 'New Person',
-            status: 'pending',
-            roles: ['customer'],
-            emailVerifiedAt: null,
+        expect(response.body.data).toEqual({
+            message: 'If signup is available, verification instructions will be sent.',
         });
-        expect(response.body.data.customer).not.toHaveProperty('password');
-        expect(response.body.data.customer).not.toHaveProperty('password_hash');
-        expect(response.body.data).not.toHaveProperty('dev_verification_token');
         expect(JSON.stringify(response.body)).not.toContain(tokenFromLatestEmail());
     });
     it('normalizes the email to lowercase', async () => {
         const email = uniqueEmail('Case').toUpperCase();
         const { response } = await signup({ email });
-        expect(response.status).toBe(201);
-        expect(response.body.data.customer.email).toBe(email.toLowerCase());
+        expect(response.status).toBe(202);
+        const stored = await pool.query('SELECT email FROM customers WHERE email = $1', [email.toLowerCase()]);
+        expect(stored.rows[0]?.email).toBe(email.toLowerCase());
     });
-    it('rejects a duplicate email with 409', async () => {
+    it('does not disclose whether an email is already registered', async () => {
         const { email } = await signup();
         const duplicate = await signup({ email });
-        expect(duplicate.response.status).toBe(409);
-        expect(duplicate.response.body.error.code).toBe('CONFLICT');
+        const fresh = await signup({ email: uniqueEmail('fresh-signup') });
+
+        expect(duplicate.response.status).toBe(fresh.response.status);
+        expect(duplicate.response.body).toEqual(fresh.response.body);
+        const count = await pool.query('SELECT count(*)::int AS total FROM customers WHERE email = $1', [email]);
+        expect(count.rows[0]?.total).toBe(1);
     });
     it('rejects invalid payloads with 400 and field details', async () => {
         const response = await request(app).post('/api/v1/auth/signup').send({
@@ -119,7 +120,7 @@ describe('email verification', () => {
     });
     it('rejects an expired token', async () => {
         const { response, email } = await signup();
-        expect(response.status).toBe(201);
+        expect(response.status).toBe(202);
         const { rows } = await pool.query('SELECT id FROM customers WHERE email = $1', [email]);
         const customerId = rows[0]?.id;
         expect(customerId).toBeTruthy();
@@ -157,15 +158,25 @@ describe('POST /auth/login', () => {
         expect(hashedRow.rowCount).toBe(1);
         expect(hashedRow.rows[0]?.data.customerId).toBe(response.body.data.customer.id);
     });
-    it('regenerates the session id on login (session fixation defence)', async () => {
+    it('regenerates an existing valid session id on login (session fixation defence)', async () => {
         const user = await signupAndVerify();
-        const response = await request(app)
+        const firstLogin = await request(app)
             .post('/api/v1/auth/login')
-            .set('Cookie', 'erp.sid=attacker-chosen-session-id')
             .send({ email: user.email, password: user.password });
-        expect(response.status).toBe(200);
-        const setCookie = response.headers['set-cookie'];
-        expect(setCookie[0]).not.toContain('attacker-chosen-session-id');
+        expect(firstLogin.status).toBe(200);
+        const firstCookie = firstLogin.headers['set-cookie']?.[0];
+        expect(firstCookie).toBeTypeOf('string');
+        const firstSessionId = extractSessionId(firstCookie ?? '');
+
+        const secondLogin = await request(app)
+            .post('/api/v1/auth/login')
+            .set('Cookie', (firstCookie ?? '').split(';')[0] ?? '')
+            .send({ email: user.email, password: user.password });
+
+        expect(secondLogin.status).toBe(200);
+        const secondCookie = secondLogin.headers['set-cookie']?.[0];
+        expect(secondCookie).toBeTypeOf('string');
+        expect(extractSessionId(secondCookie ?? '')).not.toBe(firstSessionId);
     });
     it('rejects a wrong password with 401 and records the failure', async () => {
         const user = await signupAndVerify();
@@ -176,28 +187,32 @@ describe('POST /auth/login', () => {
         const audit = await pool.query('SELECT success, failure_reason FROM login_audit_logs WHERE attempted_email = $1 ORDER BY created_at DESC LIMIT 1', [user.email]);
         expect(audit.rows[0]).toMatchObject({ success: false, failure_reason: 'wrong_password' });
     });
-    it('rejects an unverified account with 403', async () => {
+    it('does not disclose that an account is unverified', async () => {
         const { email } = await signup();
         const response = await request(app)
             .post('/api/v1/auth/login')
             .send({ email, password: DEFAULT_PASSWORD });
-        expect(response.status).toBe(403);
-        expect(response.body.error.message).toMatch(/not been verified/i);
+        expect(response.status).toBe(401);
+        expect(response.body.error.message).toBe('Invalid email or password');
     });
-    it('rejects a disabled account with 403', async () => {
+    it('does not disclose that an account is disabled', async () => {
         const user = await createTestCustomer({ status: 'disabled' });
         const response = await request(app)
             .post('/api/v1/auth/login')
             .send({ email: user.email, password: user.password });
-        expect(response.status).toBe(403);
-        expect(response.body.error.message).toMatch(/disabled/i);
+        expect(response.status).toBe(401);
+        expect(response.body.error.message).toBe('Invalid email or password');
     });
     it('does not reveal whether an email exists', async () => {
+        const user = await signupAndVerify();
+        const knownEmail = await request(app)
+            .post('/api/v1/auth/login')
+            .send({ email: user.email, password: 'AnyPassword1' });
         const response = await request(app)
             .post('/api/v1/auth/login')
             .send({ email: uniqueEmail('ghost'), password: 'AnyPassword1' });
         expect(response.status).toBe(401);
-        expect(response.body.error.message).toBe('Invalid email or password');
+        expect(response.body).toEqual(knownEmail.body);
     });
 });
 describe('session lifecycle', () => {
@@ -356,6 +371,22 @@ describe('profile image upload', () => {
         expect(leftover).toEqual([]);
     });
 });
+describe('shared authentication rate limits', () => {
+    it('shares a counter across independent PostgreSQL store instances', async () => {
+        const key = `auth:login:${uniqueEmail('rate-limit')}`;
+        const keyHash = createHash('sha256').update(key).digest('hex');
+        const firstStore = new PostgresRateLimitStore(pool);
+        const secondStore = new PostgresRateLimitStore(pool);
+
+        try {
+            await expect(firstStore.consume(key, 60_000)).resolves.toMatchObject({ hits: 1 });
+            await expect(secondStore.consume(key, 60_000)).resolves.toMatchObject({ hits: 2 });
+        }
+        finally {
+            await pool.query('DELETE FROM rate_limit_buckets WHERE bucket_hash = $1', [keyHash]);
+        }
+    });
+});
 describe('password reset', () => {
     it('completes the full reset flow and revokes sessions', async () => {
         const user = await signupAndVerify();
@@ -374,7 +405,7 @@ describe('password reset', () => {
         expect(verify.status).toBe(200);
         expect(verify.body.data.valid).toBe(true);
         expect(verify.body.data.email).toContain('*');
-        const newPassword = 'N3wPasswordValue';
+        const newPassword = 'N3wPasswordValue!';
         const reset = await request(app)
             .post('/api/v1/auth/reset-password')
             .send({ token, password: newPassword });
@@ -394,7 +425,7 @@ describe('password reset', () => {
         // Token is single-use.
         const reuse = await request(app)
             .post('/api/v1/auth/reset-password')
-            .send({ token, password: 'AnotherPassword1' });
+            .send({ token, password: 'AnotherPassword1!' });
         expect(reuse.status).toBe(400);
     });
     it('returns the same response for unknown emails (no enumeration)', async () => {
@@ -430,18 +461,18 @@ describe('password change', () => {
         const wrong = await session.agent
             .post('/api/v1/auth/change-password')
             .set('x-csrf-token', session.csrfToken)
-            .send({ current_password: 'Wr0ngPassword1', new_password: 'N3wPasswordValue' });
+            .send({ current_password: 'Wr0ngPassword1', new_password: 'N3wPasswordValue!' });
         expect(wrong.status).toBe(400);
         const changed = await session.agent
             .post('/api/v1/auth/change-password')
             .set('x-csrf-token', session.csrfToken)
-            .send({ current_password: user.password, new_password: 'N3wPasswordValue' });
+            .send({ current_password: user.password, new_password: 'N3wPasswordValue!' });
         expect(changed.status).toBe(200);
         const me = await session.agent.get('/api/v1/auth/me');
         expect(me.status).toBe(401);
         const newLogin = await request(app)
             .post('/api/v1/auth/login')
-            .send({ email: user.email, password: 'N3wPasswordValue' });
+            .send({ email: user.email, password: 'N3wPasswordValue!' });
         expect(newLogin.status).toBe(200);
     });
     it('rejects reusing the same password', async () => {

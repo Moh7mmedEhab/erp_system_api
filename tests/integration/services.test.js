@@ -74,6 +74,19 @@ describe('services catalog', () => {
         const paths = response.body.error.details.map((d) => d.path);
         expect(paths).toEqual(expect.arrayContaining(['name', 'code', 'category', 'unit_price']));
     });
+    it('rejects prices beyond NUMERIC(14,2) during field validation', async () => {
+        const admin = await createAdminSession();
+        const response = await admin.agent
+            .post('/api/v1/services')
+            .set('x-csrf-token', admin.csrfToken)
+            .send(servicePayload({ unit_price: '1000000000000.00' }));
+
+        expect(response.status).toBe(400);
+        expect(response.body.error.code).toBe('VALIDATION_ERROR');
+        expect(response.body.error.details).toEqual(
+            expect.arrayContaining([expect.objectContaining({ path: 'unit_price' })]),
+        );
+    });
     it('rejects a duplicate code with 409', async () => {
         const admin = await createAdminSession();
         const { payload } = await createService(admin);
@@ -114,6 +127,16 @@ describe('services catalog', () => {
             .send({ unit_price: '999.99', category: 'other' });
         expect(updated.status).toBe(200);
         expect(updated.body.data).toMatchObject({ unitPrice: '999.99', category: 'other' });
+        const excessivePrice = await admin.agent
+            .patch(`/api/v1/services/${id}`)
+            .set('x-csrf-token', admin.csrfToken)
+            .send({ unit_price: '1000000000000.00' });
+        expect.soft(excessivePrice.status).toBe(400);
+        expect.soft(excessivePrice.body.error.details).toEqual(
+            expect.arrayContaining([expect.objectContaining({ path: 'unit_price' })]),
+        );
+        const unchanged = await admin.agent.get(`/api/v1/services/${id}`);
+        expect.soft(unchanged.body.data.unitPrice).toBe('999.99');
         const deleted = await admin.agent
             .delete(`/api/v1/services/${id}`)
             .set('x-csrf-token', admin.csrfToken);

@@ -34,7 +34,9 @@ export async function seedAdmin(client) {
     const { rows } = await client.query(`INSERT INTO customers (name, email, password_hash, status, email_verified_at)
      VALUES ($1, $2, $3, 'active', now())
      ON CONFLICT (email) DO UPDATE
-       SET status = 'active',
+       SET name = EXCLUDED.name,
+           password_hash = EXCLUDED.password_hash,
+           status = 'active',
            email_verified_at = COALESCE(customers.email_verified_at, now())
      RETURNING id`, [name, email.toLowerCase(), passwordHash]);
     const customerId = rows[0]?.id;
