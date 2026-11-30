@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import request, { Test } from 'supertest';
-import { app, closeDatabase } from '../setup/helpers.js';
+import { app, closeDatabase, createAdminSession } from '../setup/helpers.js';
 import { resetTestDatabase } from '../setup/test-database.js';
 beforeAll(async () => {
     // This file exercises the session store, so the schema must exist even when
@@ -11,8 +11,23 @@ afterAll(async () => {
     await closeDatabase();
 });
 describe('health check', () => {
-    it('reports liveness and active database connectivity', async () => {
+    it('reports liveness without leaking internal details', async () => {
         const response = await request(app).get('/health');
+        expect(response.status).toBe(200);
+        expect(response.body).toEqual({
+            success: true,
+            data: { status: 'ok' },
+        });
+    });
+});
+describe('detailed health check', () => {
+    it('requires authentication for detailed health check', async () => {
+        const response = await request(app).get('/health/detailed');
+        expect(response.status).toBe(401);
+    });
+    it('reports liveness and active database connectivity for authorized administrators', async () => {
+        const admin = await createAdminSession();
+        const response = await admin.agent.get('/health/detailed');
         expect(response.status).toBe(200);
         expect(response.body.success).toBe(true);
         expect(response.body.data.status).toBe('ok');

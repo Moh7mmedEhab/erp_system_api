@@ -92,10 +92,15 @@ export async function deleteCustomer(db, id) {
 export async function lockAdminGuard(db) {
     await db.query(`SELECT pg_advisory_xact_lock(hashtext('erp:last-admin-guard'))`);
 }
-export async function countOtherAdmins(db, customerId) {
+/**
+ * Only active administrators count towards the invariant: a disabled or pending
+ * account cannot log in, so it must never be accepted as the surviving admin.
+ */
+export async function countOtherActiveAdmins(db, customerId) {
     const { rows } = await db.query(`SELECT count(DISTINCT ur.customer_id)::int AS count
      FROM customer_roles ur
      JOIN roles r ON r.id = ur.role_id
-     WHERE r.name = 'admin' AND ur.customer_id <> $1`, [customerId]);
+     JOIN customers c ON c.id = ur.customer_id
+     WHERE r.name = 'admin' AND ur.customer_id <> $1 AND c.status = 'active'`, [customerId]);
     return rows[0]?.count ?? 0;
 }

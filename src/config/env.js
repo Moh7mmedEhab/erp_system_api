@@ -84,6 +84,7 @@ export const envSchema = z
         .string()
         .min(32, 'SESSION_SECRET must be at least 32 characters long'),
     SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(24 * 30).default(24),
+    SESSION_COOKIE_SAMESITE: z.enum(['lax', 'strict', 'none']).default('lax'),
     BCRYPT_ROUNDS: z.coerce.number().int().min(4).max(15).default(12),
     CORS_ORIGIN: csv(''),
     CORS_ORIGINS: csv(process.env.NODE_ENV === 'production' ? '' : 'http://localhost:3000'),
@@ -182,7 +183,7 @@ export const env = loadEnv();
 env.FRONTEND_ORIGIN = env.FRONTEND_URL ?? env.FRONTEND_ORIGIN ?? 'http://localhost:3000';
 env.FRONTEND_ORIGIN = new URL(env.FRONTEND_ORIGIN).origin;
 export function defaultTrustProxyHops(nodeEnv) {
-    return nodeEnv === 'production' ? 1 : 0;
+    return nodeEnv === 'production' ? 0 : 0;
 }
 env.TRUST_PROXY ??= defaultTrustProxyHops(env.NODE_ENV);
 export const isProduction = env.NODE_ENV === 'production';

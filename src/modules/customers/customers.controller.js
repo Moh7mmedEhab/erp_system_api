@@ -55,6 +55,6 @@ export const update = asyncHandler(async (req, res) => {
 });
 export const remove = asyncHandler(async (req, res) => {
     const auth = requireAuthContext(req);
-    await customersService.deleteCustomer(auth.customerId, req.params.id);
+    await customersService.deleteCustomer(auth, req.params.id);
     sendNoContent(res);
 });

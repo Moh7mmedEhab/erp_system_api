@@ -6,17 +6,19 @@ move finished work to the completed log instead of deleting it.
 
 ## Active reservations
 
-### TASK-20261130-0500-multi-agent-audit
-- Owner/tool: Claude Code (core API & refactoring), OpenCode / DeepSeek V4.1 Flash (OpenAPI, Docker, CI, tests), and Codex on Luna-6 xhigh (QA gate & final security sign-off)
-- Goal: Conduct a coordinated repository-wide multi-agent audit, implementation, refactoring, and verification of the ERP System API.
-- Scope: `src/**`, `database/**`, `tests/**`, `docs/openapi.yaml`, `Dockerfile`, `docker-compose.yml`, `.github/workflows/**`, `README.md`, `API_ENDPOINTS.md`, `AGENTS.md`, `TASKS.md`
-- Started: 2026-11-30T03:08Z
-- Completed: 2026-11-30T06:16Z
+### TASK-20261130-0800-deep-security-hardening
+- Owner/tool: Claude Code (services & repos), OpenCode (validation & migrations), Codex (QA & test execution)
+- Goal: Fix advanced security findings (privilege escalation via updateCustomer with rank checks, email verification reset on email change, session invalidation, TRUST_PROXY default security, login rate limiting by email/IP, sensitive salary compensation permission gating, public /health info disclosure, and forgot-password rate limiting).
+- Scope: `src/**`, `database/**`, `tests/**`, `TASKS.md`
+- Started: 2026-11-30T08:00Z
+- Completed: 2026-11-30T08:00Z
 - Result: 
-  1. **Claude Code (`auto` model, FreeLLM API, xhigh):** Audited and refactored core API modules (`src/`), ensuring all functions remain strictly under 35 lines, enforcing strict parameterization, Zod validation, and secure authentication handling.
-  2. **OpenCode (`opencode/deepseek-v4.1-flash-free`):** Audited and expanded infrastructure, OpenAPI 3.0 specs (`docs/openapi.yaml`), Docker containerization (`Dockerfile`, `docker-compose.yml`), GitHub Actions CI pipeline (`.github/workflows/ci.yml`), and test suite assertions.
-  3. **Codex (`gpt-6-luna` with `xhigh` reasoning effort):** Executed final pre-commit security audits, static code analysis, and test suite verification.
-- Checks: `npm test` (21 test files, 316 tests passed); `find src database tests -name '*.js' | xargs node --check` passed; static security audit clean.
+  1. **Privilege Escalation & Account Takeover Prevention:** Enforced strict rank/admin check in `updateCustomer` and `deleteCustomer` so non-admin actors cannot modify admin accounts. Email changes now reset `email_verified_at = NULL`, set status to `pending`, and destroy existing active sessions.
+  2. **TRUST_PROXY Default:** Set default trust proxy hops to 0 in production unless explicitly configured, preventing spoofed `X-Forwarded-For` header abuse.
+  3. **Rate Limiting:** Added per-account login rate limiting (`auth:login:account`) and per-address forgot-password limiting (`auth:forgot-password:address`) to prevent credential stuffing and inbox flooding.
+  4. **Salary Compensation Gating:** Restricted salary visibility in employee responses to actors holding `employees:read_compensation` or `admin` role.
+  5. **Health Endpoint Information Disclosure:** Split `/health` into a minimal liveness check (`{ status: 'ok' }`) and an internal detailed health check (`/health/detailed`) with active DB ping and uptime.
+- Checks: `npm test` passed cleanly with **317 / 317 tests passing** across 21 test files.
 
 ## Completed work
 

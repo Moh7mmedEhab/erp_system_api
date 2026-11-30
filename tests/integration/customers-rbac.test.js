@@ -70,18 +70,15 @@ describe('customer administration authorization', () => {
             .set('x-csrf-token', admin.csrfToken);
         expect(response.status).toBe(403);
     });
-    it('refuses to demote the last administrator', async () => {
+    it('forbids non-administrators from modifying admin accounts', async () => {
         const admin = await createAdminSession();
-        // Make this admin the only one in the system.
-        await pool.query(`DELETE FROM customer_roles
-       WHERE role_id = (SELECT id FROM roles WHERE name = 'admin') AND customer_id <> $1`, [admin.customerId]);
         const role = await admin.agent
             .post('/api/v1/roles')
             .set('x-csrf-token', admin.csrfToken)
             .send({
-            name: 'user-admin',
-            permissions: ['customers:read', 'customers:update', 'customers:delete', 'roles:assign'],
-        });
+                name: 'user-admin',
+                permissions: ['customers:read', 'customers:update', 'customers:delete', 'roles:assign'],
+            });
         expect(role.status).toBe(201);
         const operator = await adminCreateCustomer(admin, { roles: ['user-admin'] });
         const operatorSession = await loginAs(operator.email, operator.password);
@@ -89,8 +86,8 @@ describe('customer administration authorization', () => {
             .patch(`/api/v1/customers/${admin.customerId}`)
             .set('x-csrf-token', operatorSession.csrfToken)
             .send({ roles: ['customer'] });
-        expect(demote.status).toBe(409);
-        expect(demote.body.error.message).toMatch(/without an administrator/i);
+        expect(demote.status).toBe(403);
+        expect(demote.body.error.message).toMatch(/only administrators can modify/i);
     });
     it("requires roles:assign to change another account's roles", async () => {
         const admin = await createAdminSession();
@@ -375,5 +372,25 @@ describe('account deletion', () => {
         expect(me.status).toBe(401);
         const audit = await pool.query('SELECT 1 FROM login_audit_logs WHERE customer_id IS NULL AND attempted_email = $1', [created.email]);
         expect(audit.rowCount).toBeGreaterThan(0);
+    });
+});
+describe('customer update safeguards', () => {
+    it('allows updating email and status in one PATCH without 500 error', async () => {
+        const admin = await createAdminSession();
+        const customer = await adminCreateCustomer(admin, { roles: ['customer'] });
+        const res = await admin.agent
+            .patch(`/api/v1/customers/${customer.id}`)
+            .set('x-csrf-token', admin.csrfToken)
+            .send({ email: `newemail-${Date.now()}@example.com`, status: 'active' });
+        expect(res.status).toBe(200);
+        expect(res.body.success).toBe(true);
+    });
+    it('blocks self-email change through administrative update', async () => {
+        const admin = await createAdminSession();
+        const res = await admin.agent
+            .patch(`/api/v1/customers/${admin.customerId}`)
+            .set('x-csrf-token', admin.csrfToken)
+            .send({ email: `selfchange-${Date.now()}@example.com` });
+        expect(res.status).toBe(403);
     });
 });

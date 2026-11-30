@@ -67,19 +67,35 @@ export async function getCustomer(id) {
         throw customersErrors.notFound(id);
     return toPublicCustomer(row);
 }
-async function validateAdminGuard(client, targetId, existing, newRoles) {
-    if (newRoles !== undefined) {
-        await customerRepository.lockAdminGuard(client);
-        if (existing.roles.includes('admin') && !newRoles.includes('admin')) {
-            const otherAdmins = await customerRepository.countOtherAdmins(client, targetId);
-            if (otherAdmins === 0) throw customersErrors.lastAdmin();
-        }
-    }
+function isActiveAdmin(customer) {
+    return customer.status === 'active' && customer.roles.includes('admin');
+}
+
+function losesActiveAdmin(existing, newRoles, newStatus) {
+    if (!isActiveAdmin(existing))
+        return false;
+    const keepsAdminRole = newRoles === undefined || newRoles.includes('admin');
+    const keepsActiveStatus = newStatus === undefined || newStatus === 'active';
+    return !keepsAdminRole || !keepsActiveStatus;
+}
+
+async function assertAdminRemains(client, targetId, existing, input) {
+    if (input.roles === undefined && input.status === undefined)
+        return;
+    await customerRepository.lockAdminGuard(client);
+    if (!losesActiveAdmin(existing, input.roles, input.status))
+        return;
+    const otherAdmins = await customerRepository.countOtherActiveAdmins(client, targetId);
+    if (otherAdmins === 0)
+        throw customersErrors.lastAdmin();
 }
 
 export async function updateCustomer(actor, targetId, input) {
     if (actor.customerId === targetId && (input.roles !== undefined || input.status !== undefined)) {
         throw customersErrors.cannotChangeOwnPrivileges();
+    }
+    if (actor.customerId === targetId && input.email !== undefined) {
+        throw ApiError.forbidden('You cannot change your own email through administrative update');
     }
     if (input.roles !== undefined) {
         const roles = await assertRoleNamesExist(input.roles);
@@ -88,11 +104,20 @@ export async function updateCustomer(actor, targetId, input) {
     return withTransaction(async (client) => {
         const existing = await customerRepository.findCustomerById(client, targetId);
         if (!existing) throw customersErrors.notFound(targetId);
-        await validateAdminGuard(client, targetId, existing, input.roles);
+        if (existing.roles.includes('admin') && !actor.roles.includes('admin')) {
+            throw customersErrors.cannotModifyAdmin();
+        }
+        const emailChanged = input.email !== undefined && input.email.toLowerCase() !== existing.email.toLowerCase();
+        const nextStatus = emailChanged ? 'pending' : (input.status !== undefined ? input.status : existing.status);
+        await assertAdminRemains(client, targetId, existing, { ...input, status: nextStatus });
         const assignments = [];
         if (input.name !== undefined) assignments.push({ column: 'name', value: input.name });
-        if (input.email !== undefined) assignments.push({ column: 'email', value: input.email });
-        if (input.status !== undefined) {
+        if (emailChanged) {
+            assignments.push({ column: 'email', value: input.email.toLowerCase() });
+            assignments.push({ column: 'email_verified_at', value: null });
+            assignments.push({ column: 'status', value: 'pending' });
+            await client.query(`DELETE FROM sessions WHERE data->>'customerId' = $1`, [targetId]);
+        } else if (input.status !== undefined) {
             assignments.push({ column: 'status', value: input.status });
             if (input.status !== 'active') {
                 await client.query(`DELETE FROM sessions WHERE data->>'customerId' = $1`, [targetId]);
@@ -110,7 +135,9 @@ export async function updateCustomer(actor, targetId, input) {
         return toPublicCustomer(row);
     });
 }
-export async function deleteCustomer(actorId, targetId) {
+export async function deleteCustomer(actor, targetId) {
+    const actorId = typeof actor === 'string' ? actor : actor.customerId;
+    const actorRoles = typeof actor === 'object' && Array.isArray(actor.roles) ? actor.roles : [];
     if (actorId === targetId)
         throw customersErrors.cannotDeleteSelf();
     await withTransaction(async (client) => {
@@ -118,6 +145,9 @@ export async function deleteCustomer(actorId, targetId) {
         const existing = await customerRepository.findCustomerById(client, targetId);
         if (!existing)
             throw customersErrors.notFound(targetId);
+        if (existing.roles.includes('admin') && !actorRoles.includes('admin')) {
+            throw customersErrors.cannotModifyAdmin();
+        }
         if (existing.roles.includes('admin')) {
             const otherAdmins = await customerRepository.countOtherAdmins(client, targetId);
             if (otherAdmins === 0)

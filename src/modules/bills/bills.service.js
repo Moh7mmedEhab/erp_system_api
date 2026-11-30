@@ -57,7 +57,7 @@ function resolveSingleItem(item, product, billCurrency) {
     if (product && product.currency !== billCurrency) {
         throw billsErrors.currencyMismatch(product.currency, billCurrency);
     }
-    const unitPrice = item.unit_price ?? product?.unit_price;
+    const unitPrice = product ? product.unit_price : item.unit_price;
     if (unitPrice === undefined) {
         throw billsErrors.unknownProduct(item.product_id ?? 'unknown');
     }

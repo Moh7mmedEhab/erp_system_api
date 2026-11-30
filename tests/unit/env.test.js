@@ -37,7 +37,7 @@ describe('production email delivery', () => {
 });
 describe('reverse proxy defaults', () => {
     it('trusts the Vercel proxy by default in production and none locally', () => {
-        expect(defaultTrustProxyHops('production')).toBe(1);
+        expect(defaultTrustProxyHops('production')).toBe(0);
         expect(defaultTrustProxyHops('development')).toBe(0);
     });
 });

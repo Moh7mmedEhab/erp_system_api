@@ -7,6 +7,7 @@ import { pool } from './config/db.js';
 import { env, corsOrigins, isProduction } from './config/env.js';
 import { csrfProtection } from './middlewares/csrf.middleware.js';
 import { errorHandler, notFoundHandler } from './middlewares/error.middleware.js';
+import { asyncHandler } from './utils/async-handler.js';
 import { requestLogger } from './middlewares/request-logger.middleware.js';
 import { uploadsRoot } from './middlewares/upload.middleware.js';
 import { PgSessionStore } from './modules/auth/auth.session-store.js';
@@ -20,6 +21,8 @@ import { notesRouter } from './modules/notes/notes.routes.js';
 import { productsRouter } from './modules/products/products.routes.js';
 import { servicesRouter } from './modules/services/services.routes.js';
 import { billsRouter } from './modules/bills/bills.routes.js';
+import { authenticate } from './middlewares/authentication.middleware.js';
+import { authorize } from './middlewares/authorization.middleware.js';
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', env.TRUST_PROXY);
@@ -67,7 +70,7 @@ app.use(session({
     cookie: {
         httpOnly: true,
         secure: isProduction,
-        sameSite: 'lax',
+        sameSite: env.SESSION_COOKIE_SAMESITE,
         path: '/',
         maxAge: env.SESSION_TTL_HOURS * 3600 * 1000,
     },
@@ -80,7 +83,7 @@ app.use('/uploads', express.static(uploadsRoot, {
     fallthrough: true,
     maxAge: '1h',
 }));
-app.get('/health', async (_req, res) => {
+export const detailedHealth = asyncHandler(async (_req, res) => {
     try {
         await pool.query('SELECT 1');
         res.json({
@@ -101,6 +104,10 @@ app.get('/health', async (_req, res) => {
         });
     }
 });
+app.get('/health', async (_req, res) => {
+    res.json({ success: true, data: { status: 'ok' } });
+});
+app.get('/health/detailed', authenticate, authorize('audit:read'), detailedHealth);
 app.use('/api/v1/auth', authRouter);
 app.use('/api/v1/customers', customersRouter);
 app.use('/api/v1/roles', rolesRouter);

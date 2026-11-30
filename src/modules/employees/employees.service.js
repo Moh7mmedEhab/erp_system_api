@@ -2,17 +2,20 @@ import { buildPaginationMeta } from '../../utils/http.js';
 import { toPageRequest } from '../../utils/pagination.js';
 import * as employeeRepository from './employees.repositories.js';
 import { employeesErrors } from './employees.errors.js';
-export function toPublicEmployee(row) {
-    return {
+export function toPublicEmployee(row, includeCompensation = true) {
+    const employee = {
         id: row.id,
         name: row.name,
         phone: row.phone,
         email: row.email,
-        salary: row.salary,
         contractSince: row.contract_since,
         createdAt: row.created_at.toISOString(),
         updatedAt: row.updated_at.toISOString(),
     };
+    if (includeCompensation) {
+        employee.salary = row.salary;
+    }
+    return employee;
 }
 export async function createEmployee(input) {
     const row = await employeeRepository.insertEmployee({
@@ -22,15 +25,15 @@ export async function createEmployee(input) {
         salary: input.salary,
         contractSince: input.contract_since,
     });
-    return toPublicEmployee(row);
+    return toPublicEmployee(row, true);
 }
-export async function getEmployee(id) {
+export async function getEmployee(id, includeCompensation = true) {
     const row = await employeeRepository.findEmployeeById(id);
     if (!row)
         throw employeesErrors.notFound(id);
-    return toPublicEmployee(row);
+    return toPublicEmployee(row, includeCompensation);
 }
-export async function listEmployees(query) {
+export async function listEmployees(query, includeCompensation = true) {
     const page = toPageRequest(query.page, query.limit);
     const { rows, total } = await employeeRepository.listEmployees({
         q: query.q ?? null,
@@ -43,7 +46,7 @@ export async function listEmployees(query) {
         offset: page.offset,
     });
     return {
-        items: rows.map(toPublicEmployee),
+        items: rows.map((row) => toPublicEmployee(row, includeCompensation)),
         meta: buildPaginationMeta(page.page, page.limit, total),
     };
 }
@@ -63,7 +66,7 @@ export async function updateEmployee(id, input) {
     const row = await employeeRepository.updateEmployee(id, assignments);
     if (!row)
         throw employeesErrors.notFound(id);
-    return toPublicEmployee(row);
+    return toPublicEmployee(row, true);
 }
 export async function deleteEmployee(id) {
     const deleted = await employeeRepository.deleteEmployee(id);

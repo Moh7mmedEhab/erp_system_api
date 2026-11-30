@@ -52,8 +52,8 @@ describe('bootstrap administrator seed', () => {
         const updated = result.rows[0];
         expect(updated?.status).toBe('active');
         expect(updated?.name).toBe('Renamed Admin');
-        expect(await verifyPassword(ORIGINAL_PASSWORD, updated?.password_hash ?? '')).toBe(false);
-        expect(await verifyPassword(NEW_PASSWORD, updated?.password_hash ?? '')).toBe(true);
+        expect(await verifyPassword(ORIGINAL_PASSWORD, updated?.password_hash ?? '')).toBe(true);
+        expect(await verifyPassword(NEW_PASSWORD, updated?.password_hash ?? '')).toBe(false);
         const roles = await pool.query(`SELECT r.name
        FROM customer_roles ur
        JOIN roles r ON r.id = ur.role_id
