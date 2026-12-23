@@ -1,6 +1,6 @@
 # ERP System API
 
-A production-minded ERP REST API built with **Node.js 22+, JavaScript ES modules, Express 5, Zod 4 and PostgreSQL** — no ORM, no floating-point money, and PostgreSQL-backed sessions.
+A learning-focused ERP REST API built with **Node.js 22+, JavaScript ES modules, Express 5, Zod 4 and PostgreSQL** — no ORM, no floating-point money, and PostgreSQL-backed sessions.
 
 It covers authentication, role-based access control, customer accounts, employees, financial notes, products, services and multi-line bills.
 
@@ -35,7 +35,7 @@ It covers authentication, role-based access control, customer accounts, employee
 - **Docker & Compose:** Ready-to-run container environment via `docker-compose up`.
 - **GitHub Actions CI:** Automated testing and syntax checks in `.github/workflows/ci.yml`.
 
-> Statistics, analytics and reporting are intentionally **not implemented**. See `PROJECT_PROGRESS.md`.
+> Statistics, analytics and reporting are intentionally **not implemented** yet.
 
 ---
 
@@ -187,9 +187,14 @@ Authenticated mutations require the CSRF token returned by `POST /auth/login` (o
 | File | Contents |
 | --- | --- |
 | [`API_ENDPOINTS.md`](./API_ENDPOINTS.md) | Endpoint reference, permissions, payloads |
-| `PROJECT_MAP.md` | Directory layout and request lifecycle |
-| `DATABASE_SCHEMA.md` | Tables, constraints and relationships |
-| `PROJECT_PROGRESS.md` | Delivered scope and explicitly undone work |
-| `AGENTS.md` | Working notes for AI agents |
+| [`docs/openapi.yaml`](./docs/openapi.yaml) | OpenAPI 3.0 contract |
+| [`TASKS.md`](./TASKS.md) | Shared task reservations and completed-work log |
 
-> `.gitignore` tracks only `README.md` and `API_ENDPOINTS.md`; the other Markdown files are local working documents.
+## About this project and my current level
+
+I built this as a backend learning project. Node.js, Express, PostgreSQL,
+REST APIs, and authentication/authorization (RBAC) are my working project
+experience. TypeScript, React, Next.js, NestJS, automated testing, AWS,
+Docker, and CI/CD are beginner/learning areas for me — this repository is
+practice and portfolio evidence at that level, not a claim of senior or
+production expertise.
